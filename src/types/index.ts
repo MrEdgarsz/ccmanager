@@ -11,7 +11,8 @@ export type SessionState =
 	| 'idle'
 	| 'busy'
 	| 'waiting_input'
-	| 'pending_auto_approval';
+	| 'pending_auto_approval'
+	| 'rate_limited';
 
 export type StateDetectionStrategy =
 	| 'claude'
@@ -122,6 +123,7 @@ export interface StatusHookConfig {
 	busy?: StatusHook;
 	waiting_input?: StatusHook;
 	pending_auto_approval?: StatusHook;
+	rate_limited?: StatusHook;
 }
 
 export interface WorktreeHook {
@@ -132,6 +134,8 @@ export interface WorktreeHook {
 export interface WorktreeHookConfig {
 	pre_creation?: WorktreeHook;
 	post_creation?: WorktreeHook;
+	pre_deletion?: WorktreeHook;
+	post_deletion?: WorktreeHook;
 }
 
 export interface WorktreeConfig {
@@ -167,6 +171,12 @@ export interface DevcontainerConfig {
 	execCommand: string; // Command to execute in devcontainer
 }
 
+export interface RateLimitAutoRestartConfig {
+	enabled: boolean;
+	continueMessage?: string;
+	additionalWaitSeconds?: number; // Extra seconds to wait after parsed reset time (default: 90)
+}
+
 export interface ConfigurationData {
 	shortcuts?: ShortcutConfig;
 	statusHooks?: StatusHookConfig;
@@ -178,7 +188,9 @@ export interface ConfigurationData {
 		enabled: boolean; // Whether auto-approval is enabled
 		customCommand?: string; // Custom verification command; must output JSON matching AutoApprovalResponse
 		timeout?: number; // Timeout in seconds for auto-approval verification (default: DEFAULT_TIMEOUT_SECONDS)
+		clearHistoryOnClear?: boolean; // Whether to clear session history when screen is cleared
 	};
+	rateLimitAutoRestart?: RateLimitAutoRestartConfig;
 }
 
 // Per-project configuration support
@@ -188,6 +200,7 @@ export interface AutoApprovalConfig {
 	enabled: boolean;
 	customCommand?: string;
 	timeout?: number;
+	clearHistoryOnClear?: boolean;
 }
 
 export interface ProjectConfigurationData {
@@ -198,6 +211,7 @@ export interface ProjectConfigurationData {
 	commandPresets?: CommandPresetsConfig;
 	mergeConfig?: MergeConfig;
 	autoApproval?: AutoApprovalConfig;
+	rateLimitAutoRestart?: RateLimitAutoRestartConfig;
 }
 
 /**
@@ -226,6 +240,9 @@ export interface IConfigReader {
 
 	// Auto Approval
 	getAutoApprovalConfig(): AutoApprovalConfig | undefined;
+
+	// Rate Limit Auto Restart
+	getRateLimitAutoRestartConfig(): RateLimitAutoRestartConfig | undefined;
 
 	// Reload config from disk
 	reload(): void;
@@ -257,6 +274,9 @@ export interface IConfigEditor extends IConfigReader {
 
 	// Auto Approval
 	setAutoApprovalConfig(value: AutoApprovalConfig): void;
+
+	// Rate Limit Auto Restart
+	setRateLimitAutoRestartConfig(value: RateLimitAutoRestartConfig): void;
 }
 
 // Multi-project support interfaces

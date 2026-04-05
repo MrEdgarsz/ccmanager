@@ -92,6 +92,9 @@ export interface SessionStateData {
 	autoApprovalAbortController: AbortController | undefined;
 	backgroundTaskCount: number;
 	teamMemberCount: number;
+	rateLimitResetTime?: number;
+	rateLimitTimerId?: ReturnType<typeof setTimeout>;
+	rateLimitLastEnterSent?: number; // Timestamp of last Enter sent to dismiss rate limit prompt
 }
 
 /**
@@ -108,5 +111,8 @@ export function createInitialSessionStateData(): SessionStateData {
 		autoApprovalAbortController: undefined,
 		backgroundTaskCount: 0,
 		teamMemberCount: 0,
+		rateLimitResetTime: undefined,
+		rateLimitTimerId: undefined,
+		rateLimitLastEnterSent: undefined,
 	};
 }

@@ -9,6 +9,7 @@ import {
 	MergeConfig,
 	IConfigEditor,
 	AutoApprovalConfig,
+	RateLimitAutoRestartConfig,
 } from '../../types/index.js';
 import {globalConfigManager} from './globalConfigManager.js';
 import {projectConfigManager} from './projectConfigManager.js';
@@ -136,6 +137,20 @@ export class ConfigEditor implements IConfigEditor {
 
 	setAutoApprovalConfig(value: AutoApprovalConfig): void {
 		this.configEditor.setAutoApprovalConfig(value);
+	}
+
+	getRateLimitAutoRestartConfig(): RateLimitAutoRestartConfig | undefined {
+		const globalConfig = globalConfigManager.getRateLimitAutoRestartConfig();
+		const scopedConfig = this.configEditor.getRateLimitAutoRestartConfig();
+
+		return {
+			...globalConfig,
+			...(scopedConfig || {}),
+		} as RateLimitAutoRestartConfig;
+	}
+
+	setRateLimitAutoRestartConfig(value: RateLimitAutoRestartConfig): void {
+		this.configEditor.setRateLimitAutoRestartConfig(value);
 	}
 
 	reload(): void {

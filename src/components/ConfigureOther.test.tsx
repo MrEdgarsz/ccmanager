@@ -35,6 +35,8 @@ vi.mock('ink-select-input', async () => {
 const mockFns = {
 	getAutoApprovalConfig: vi.fn(),
 	setAutoApprovalConfig: vi.fn(),
+	getRateLimitAutoRestartConfig: vi.fn(),
+	setRateLimitAutoRestartConfig: vi.fn(),
 	hasProjectOverride: vi.fn().mockReturnValue(false),
 	getScope: vi.fn().mockReturnValue('global'),
 };
@@ -44,6 +46,8 @@ vi.mock('../services/config/configEditor.js', () => {
 		ConfigEditor: class {
 			getAutoApprovalConfig = mockFns.getAutoApprovalConfig;
 			setAutoApprovalConfig = mockFns.setAutoApprovalConfig;
+			getRateLimitAutoRestartConfig = mockFns.getRateLimitAutoRestartConfig;
+			setRateLimitAutoRestartConfig = mockFns.setRateLimitAutoRestartConfig;
 			hasProjectOverride = mockFns.hasProjectOverride;
 			getScope = mockFns.getScope;
 		},
@@ -97,6 +101,10 @@ describe('ConfigureOther', () => {
 			customCommand: '',
 			timeout: DEFAULT_TIMEOUT_SECONDS,
 		});
+		mockFns.getRateLimitAutoRestartConfig.mockReturnValue({
+			enabled: false,
+			additionalWaitSeconds: 90,
+		});
 
 		const {lastFrame} = render(
 			<ConfigEditorProvider scope="global">
@@ -116,6 +124,10 @@ describe('ConfigureOther', () => {
 			enabled: false,
 			customCommand: 'jq -n \'{"needsPermission":true}\'',
 			timeout: DEFAULT_TIMEOUT_SECONDS,
+		});
+		mockFns.getRateLimitAutoRestartConfig.mockReturnValue({
+			enabled: false,
+			additionalWaitSeconds: 90,
 		});
 
 		const {lastFrame} = render(

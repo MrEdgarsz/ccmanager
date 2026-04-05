@@ -40,6 +40,7 @@ export interface SessionCounts {
 	busy: number;
 	waiting_input: number;
 	pending_auto_approval: number;
+	rate_limited: number;
 	total: number;
 	backgroundTasks: number;
 	teamMembers: number;
@@ -100,6 +101,14 @@ export class SessionManager extends EventEmitter implements ISessionManager {
 			session.terminal,
 			stateData.state,
 		);
+
+		// If rate limit auto-restart is disabled, map rate_limited to idle
+		if (
+			detectedState === 'rate_limited' &&
+			!configReader.isRateLimitAutoRestartEnabled()
+		) {
+			return 'idle';
+		}
 
 		// If auto-approval is enabled and state is waiting_input, convert to pending_auto_approval
 		if (
@@ -251,6 +260,177 @@ export class SessionManager extends EventEmitter implements ISessionManager {
 		logger.info(
 			`[${session.id}] Cancelled auto-approval verification: ${reason}`,
 		);
+	}
+
+	private handleRateLimitRestart(session: Session): void {
+		const terminalContent = this.getTerminalContent(session);
+
+		// Parse reset time from terminal content
+		const match = terminalContent.match(
+			/resets\s+((?:[\w]+\s+\d+,\s+)?\d+(?::\d+)?(?:am|pm))\s+\(([^)]+)\)/i,
+		);
+		if (!match) {
+			logger.warn(
+				`[${session.id}] Could not parse rate limit reset time from terminal content`,
+			);
+			return;
+		}
+
+		const timeStr = match[1]!;
+		const timezone = match[2]!;
+
+		// Parse the reset time
+		const resetTime = this.parseRateLimitResetTime(timeStr, timezone);
+		if (!resetTime) {
+			logger.warn(
+				`[${session.id}] Could not parse reset time: ${timeStr} (${timezone})`,
+			);
+			return;
+		}
+
+		// Send Enter to select "wait" option (first/default option)
+		session.process.write('\r');
+		logger.info(
+			`[${session.id}] Rate limited - selected "wait" option, reset at ${new Date(resetTime).toISOString()}`,
+		);
+
+		// Set initial enter sent timestamp
+		const enterSentTime = Date.now();
+
+		// Calculate delay with configurable buffer
+		const config = configReader.getRateLimitAutoRestartConfig();
+		const bufferMs = (config.additionalWaitSeconds ?? 90) * 1000;
+		const now = Date.now();
+		const delay = Math.max(0, resetTime - now + bufferMs);
+
+		const timerId = setTimeout(() => {
+			const currentState = session.stateMutex.getSnapshot().state;
+			if (currentState !== 'rate_limited') {
+				logger.debug(
+					`[${session.id}] Rate limit timer fired but state is ${currentState}, skipping`,
+				);
+				return;
+			}
+
+			const config = configReader.getRateLimitAutoRestartConfig();
+			const message =
+				config.continueMessage ??
+				'continue — rate limit has reset, please resume where you left off';
+			session.process.write(message + '\r');
+			logger.info(`[${session.id}] Rate limit reset - sent continue message`);
+
+			void this.updateSessionState(session, 'busy', {
+				rateLimitResetTime: undefined,
+				rateLimitTimerId: undefined,
+			});
+		}, delay);
+
+		void session.stateMutex.update(data => ({
+			...data,
+			rateLimitResetTime: resetTime,
+			rateLimitTimerId: timerId,
+			rateLimitLastEnterSent: enterSentTime,
+		}));
+	}
+
+	private parseRateLimitResetTime(
+		timeStr: string,
+		timezone: string,
+	): number | null {
+		try {
+			const now = new Date();
+
+			// Parse time components
+			const timeMatch = timeStr.match(/(\d+)(?::(\d+))?(am|pm)/i);
+			if (!timeMatch) return null;
+
+			let hours = parseInt(timeMatch[1]!, 10);
+			const minutes = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
+			const meridiem = timeMatch[3]!.toLowerCase();
+
+			if (meridiem === 'pm' && hours !== 12) hours += 12;
+			if (meridiem === 'am' && hours === 12) hours = 0;
+
+			// Parse optional date
+			const dateMatch = timeStr.match(/(\w+)\s+(\d+),/);
+			let year = now.getFullYear();
+			let month: number;
+			let day: number;
+
+			if (dateMatch) {
+				const monthNames: Record<string, number> = {
+					jan: 0,
+					feb: 1,
+					mar: 2,
+					apr: 3,
+					may: 4,
+					jun: 5,
+					jul: 6,
+					aug: 7,
+					sep: 8,
+					oct: 9,
+					nov: 10,
+					dec: 11,
+				};
+				month =
+					monthNames[dateMatch[1]!.toLowerCase().slice(0, 3)] ?? now.getMonth();
+				day = parseInt(dateMatch[2]!, 10);
+			} else {
+				// Use formatter to get current date in the target timezone
+				const formatter = new Intl.DateTimeFormat('en-US', {
+					timeZone: timezone,
+					year: 'numeric',
+					month: 'numeric',
+					day: 'numeric',
+				});
+				const parts = formatter.formatToParts(now);
+				year = parseInt(
+					parts.find(p => p.type === 'year')?.value ?? String(year),
+					10,
+				);
+				month =
+					parseInt(parts.find(p => p.type === 'month')?.value ?? '1', 10) - 1;
+				day = parseInt(parts.find(p => p.type === 'day')?.value ?? '1', 10);
+			}
+
+			// Construct the date string and parse using the timezone
+			const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:00`;
+
+			// Use Intl to convert from the given timezone to UTC
+			const formatter = new Intl.DateTimeFormat('en-US', {
+				timeZone: timezone,
+				year: 'numeric',
+				month: 'numeric',
+				day: 'numeric',
+				hour: 'numeric',
+				minute: 'numeric',
+				second: 'numeric',
+				hour12: false,
+			});
+
+			// Create a date assuming UTC, then adjust
+			const targetDate = new Date(dateStr + 'Z');
+			const utcParts = formatter.formatToParts(targetDate);
+			const utcHour = parseInt(
+				utcParts.find(p => p.type === 'hour')?.value ?? '0',
+				10,
+			);
+			const offsetHours = utcHour - hours;
+			const resetTimestamp = targetDate.getTime() - offsetHours * 3600_000;
+
+			// If the time is in the past, assume it's tomorrow
+			if (resetTimestamp < Date.now()) {
+				return resetTimestamp + 24 * 3600_000;
+			}
+
+			return resetTimestamp;
+		} catch (error) {
+			logger.error(
+				`Failed to parse rate limit reset time: ${timeStr} (${timezone})`,
+				error,
+			);
+			return null;
+		}
 	}
 
 	/**
@@ -606,6 +786,25 @@ export class SessionManager extends EventEmitter implements ISessionManager {
 				this.handleAutoApproval(session);
 			}
 
+			// Handle rate limit auto-restart if state is rate_limited
+			if (currentStateData.state === 'rate_limited') {
+				if (!currentStateData.rateLimitTimerId) {
+					this.handleRateLimitRestart(session);
+				} else {
+					// Periodically send Enter to dismiss additional rate limit prompts
+					// (e.g., when multiple agents report rate limiting simultaneously)
+					const now = Date.now();
+					const lastSent = currentStateData.rateLimitLastEnterSent ?? 0;
+					if (now - lastSent >= 3000) {
+						session.process.write('\r');
+						void session.stateMutex.update(data => ({
+							...data,
+							rateLimitLastEnterSent: now,
+						}));
+					}
+				}
+			}
+
 			// Detect and update background task count
 			const backgroundTaskCount = this.detectBackgroundTask(session);
 			if (currentStateData.backgroundTaskCount !== backgroundTaskCount) {
@@ -633,6 +832,11 @@ export class SessionManager extends EventEmitter implements ISessionManager {
 		const stateData = session.stateMutex.getSnapshot();
 		if (stateData.autoApprovalAbortController) {
 			this.cancelAutoApprovalVerification(session, 'Session cleanup');
+		}
+
+		const rateLimitData = session.stateMutex.getSnapshot();
+		if (rateLimitData.rateLimitTimerId) {
+			clearTimeout(rateLimitData.rateLimitTimerId);
 		}
 
 		// Clear the state check interval
@@ -732,6 +936,10 @@ export class SessionManager extends EventEmitter implements ISessionManager {
 			const stateData = session.stateMutex.getSnapshot();
 			if (stateData.autoApprovalAbortController) {
 				this.cancelAutoApprovalVerification(session, 'Session destroyed');
+			}
+
+			if (stateData.rateLimitTimerId) {
+				clearTimeout(stateData.rateLimitTimerId);
 			}
 
 			// Clear the state check interval
@@ -961,6 +1169,7 @@ export class SessionManager extends EventEmitter implements ISessionManager {
 			busy: 0,
 			waiting_input: 0,
 			pending_auto_approval: 0,
+			rate_limited: 0,
 			total: sessions.length,
 			backgroundTasks: 0,
 			teamMembers: 0,
@@ -980,6 +1189,9 @@ export class SessionManager extends EventEmitter implements ISessionManager {
 					break;
 				case 'pending_auto_approval':
 					counts.pending_auto_approval++;
+					break;
+				case 'rate_limited':
+					counts.rate_limited++;
 					break;
 			}
 			counts.backgroundTasks += stateData.backgroundTaskCount;
@@ -1003,6 +1215,9 @@ export class SessionManager extends EventEmitter implements ISessionManager {
 		}
 		if (counts.waiting_input > 0) {
 			parts.push(`${counts.waiting_input} Waiting`);
+		}
+		if (counts.rate_limited > 0) {
+			parts.push(`${counts.rate_limited} Rate Limited`);
 		}
 
 		if (parts.length === 0) {

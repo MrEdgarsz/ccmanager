@@ -17,7 +17,8 @@
 		"cli"
 	],
 	"bin": {
-		"ccmanager": "bin/cli.js"
+		"ccmanager": "bin/cli.js",
+		"cc": "bin/cli.js"
 	},
 	"type": "module",
 	"scripts": {

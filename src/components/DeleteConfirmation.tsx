@@ -1,6 +1,5 @@
 import React, {useState, useEffect} from 'react';
-import {Box, Text, useInput} from 'ink';
-import type {Key} from 'ink';
+import {Box, Text, useInput, type Key} from 'ink';
 import SelectInput from 'ink-select-input';
 import {shortcutManager} from '../services/shortcutManager.js';
 import Confirmation from './Confirmation.js';

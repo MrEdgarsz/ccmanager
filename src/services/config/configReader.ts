@@ -9,6 +9,7 @@ import {
 	CommandPreset,
 	ConfigurationData,
 	IConfigReader,
+	RateLimitAutoRestartConfig,
 } from '../../types/index.js';
 import {ValidationError} from '../../types/errors.js';
 import {globalConfigManager} from './globalConfigManager.js';
@@ -103,6 +104,7 @@ export class ConfigReader implements IConfigReader {
 			commandPresets: this.getCommandPresets(),
 			mergeConfig: this.getMergeConfig(),
 			autoApproval: this.getAutoApprovalConfig(),
+			rateLimitAutoRestart: this.getRateLimitAutoRestartConfig(),
 		};
 	}
 
@@ -126,6 +128,35 @@ export class ConfigReader implements IConfigReader {
 	// Check if auto-approval is enabled
 	isAutoApprovalEnabled(): boolean {
 		return this.getAutoApprovalConfig().enabled;
+	}
+
+	// Check if clear history on clear is enabled
+	isClearHistoryOnClearEnabled(): boolean {
+		return this.getAutoApprovalConfig().clearHistoryOnClear ?? false;
+	}
+
+	// Rate Limit Auto Restart Config - returns merged value (project fields override global fields)
+	getRateLimitAutoRestartConfig(): RateLimitAutoRestartConfig {
+		const globalConfig = globalConfigManager.getRateLimitAutoRestartConfig();
+		const projectConfig = projectConfigManager.getRateLimitAutoRestartConfig();
+
+		const merged = {
+			...globalConfig,
+			...(projectConfig || {}),
+		};
+
+		return {
+			enabled: merged.enabled ?? false,
+			continueMessage:
+				merged.continueMessage ??
+				'continue — rate limit has reset, please resume where you left off',
+			additionalWaitSeconds: merged.additionalWaitSeconds ?? 90,
+		};
+	}
+
+	// Check if rate limit auto restart is enabled
+	isRateLimitAutoRestartEnabled(): boolean {
+		return this.getRateLimitAutoRestartConfig().enabled;
 	}
 
 	// Command Preset methods - delegate to global config for modifications

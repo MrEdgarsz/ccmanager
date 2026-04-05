@@ -47,6 +47,45 @@ The `post_creation` hook is executed **after** a new worktree is successfully cr
 - Runs in the **newly created worktree directory**
 - **Failures are logged but don't break the flow** - worktree remains created
 
+#### Pre-Deletion Hook
+
+The `pre_deletion` hook is executed **before** a worktree is removed. If this hook fails (non-zero exit code), the worktree deletion is aborted.
+
+```json
+{
+  "worktreeHooks": {
+    "pre_deletion": {
+      "command": "your-cleanup-command",
+      "enabled": true
+    }
+  }
+}
+```
+
+**Key characteristics:**
+- Runs in the **worktree directory** (it still exists at this point)
+- **Failures abort worktree deletion** - use this for pre-deletion validation or cleanup that must succeed
+- Exit code 0 = continue with deletion, non-zero = abort
+
+#### Post-Deletion Hook
+
+The `post_deletion` hook is executed **after** a worktree has been removed (and optionally its branch deleted).
+
+```json
+{
+  "worktreeHooks": {
+    "post_deletion": {
+      "command": "your-notification-command",
+      "enabled": true
+    }
+  }
+}
+```
+
+**Key characteristics:**
+- Runs in the **git root directory** (the worktree no longer exists)
+- **Failures are logged but don't break the flow** - deletion has already completed
+
 ## Execution Context
 
 The working directory for hooks depends on the hook type:
@@ -55,6 +94,8 @@ The working directory for hooks depends on the hook type:
 |------|-------------------|------------------|
 | `pre_creation` | Git root directory | No |
 | `post_creation` | New worktree directory | Yes |
+| `pre_deletion` | Worktree directory | Yes |
+| `post_deletion` | Git root directory | No |
 
 For **post-creation hooks**, if you need to execute commands in the git root directory instead, you can use the `CCMANAGER_GIT_ROOT` environment variable:
 
@@ -68,10 +109,11 @@ For **pre-creation hooks**, you can access the planned worktree path via the `CC
 
 When a worktree hook is executed, the following environment variables are available:
 
-- `CCMANAGER_WORKTREE_PATH`: The absolute path to the newly created worktree
+- `CCMANAGER_WORKTREE_PATH`: The absolute path to the worktree
 - `CCMANAGER_WORKTREE_BRANCH`: The branch name of the worktree
 - `CCMANAGER_GIT_ROOT`: The root path of the git repository
-- `CCMANAGER_BASE_BRANCH`: The base branch used to create the worktree (optional)
+- `CCMANAGER_BASE_BRANCH`: The base branch used to create the worktree (creation hooks only, optional)
+- `CCMANAGER_DELETE_BRANCH`: Whether the branch will also be deleted — `"true"` or `"false"` (deletion hooks only)
 
 ## Post Creation Hook Examples
 
@@ -226,4 +268,47 @@ if [ -n "$CCMANAGER_BASE_BRANCH" ]; then
         # Use exit 1 to block, or continue with warning
     fi
 fi
+```
+
+## Pre Deletion Hook Examples
+
+### 1. Prevent deletion if there are uncommitted changes
+
+```bash
+#!/bin/bash
+cd "$CCMANAGER_WORKTREE_PATH" || exit 1
+if [ -n "$(git status --porcelain)" ]; then
+    echo "Error: Worktree has uncommitted changes" >&2
+    exit 1
+fi
+```
+
+### 2. Require branch to be merged before deletion
+
+```bash
+#!/bin/bash
+if [ "$CCMANAGER_DELETE_BRANCH" = "true" ]; then
+    MERGED=$(git branch --merged main | grep -w "$CCMANAGER_WORKTREE_BRANCH")
+    if [ -z "$MERGED" ]; then
+        echo "Error: Branch '$CCMANAGER_WORKTREE_BRANCH' is not merged into main" >&2
+        exit 1
+    fi
+fi
+```
+
+## Post Deletion Hook Examples
+
+### 1. Send notification on worktree removal
+
+```bash
+noti -t "CCManager" -m "Worktree '$CCMANAGER_WORKTREE_BRANCH' has been removed"
+```
+
+### 2. Clean up related resources
+
+```bash
+#!/bin/bash
+# Remove any docker containers named after the branch
+CONTAINER_NAME=$(echo "$CCMANAGER_WORKTREE_BRANCH" | tr '/' '-')
+docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
 ```

@@ -47,8 +47,8 @@ tmux set -g status-right "Claude: $CCMANAGER_NEW_STATE" && noti -t "Claude Statu
 
 ## Environment Variables Reference
 
-- `CCMANAGER_OLD_STATE`: Previous state (idle, busy, waiting_input)
-- `CCMANAGER_NEW_STATE`: New state (idle, busy, waiting_input)
+- `CCMANAGER_OLD_STATE`: Previous state (idle, busy, waiting_input, pending_auto_approval, rate_limited)
+- `CCMANAGER_NEW_STATE`: New state (idle, busy, waiting_input, pending_auto_approval, rate_limited)
 - `CCMANAGER_WORKTREE_PATH`: Path to the worktree where status changed
 - `CCMANAGER_WORKTREE_DIR`: Directory name of the worktree (basename only)
 - `CCMANAGER_WORKTREE_BRANCH`: Git branch name of the worktree

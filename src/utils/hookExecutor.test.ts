@@ -4,6 +4,8 @@ import {
 	executeHook,
 	executeWorktreePreCreationHook,
 	executeWorktreePostCreationHook,
+	executeWorktreePreDeletionHook,
+	executeWorktreePostDeletionHook,
 	executeStatusHook,
 } from './hookExecutor.js';
 import {mkdtemp, rm, readFile, realpath} from 'fs/promises';
@@ -517,6 +519,279 @@ describe('hookExecutor Integration Tests', () => {
 
 				// Assert - base branch should be empty
 				expect(output.trim()).toBe('BASE:');
+			} finally {
+				// Cleanup
+				await rm(tmpDir, {recursive: true});
+			}
+		});
+	});
+
+	describe('executeWorktreePreDeletionHook (real execution)', () => {
+		it('should execute successfully when command succeeds', async () => {
+			// Arrange
+			const tmpDir = await mkdtemp(join(tmpdir(), 'pre-del-hook-test-'));
+			const gitRoot = tmpDir;
+			const branch = 'feature-branch';
+
+			try {
+				// Act & Assert - should not throw
+				await expect(
+					Effect.runPromise(
+						executeWorktreePreDeletionHook(
+							'echo "Pre-deletion hook executed"',
+							tmpDir,
+							branch,
+							gitRoot,
+							true,
+						),
+					),
+				).resolves.toBeUndefined();
+			} finally {
+				// Cleanup
+				await rm(tmpDir, {recursive: true});
+			}
+		});
+
+		it('should propagate ProcessError when command fails (not caught)', async () => {
+			// Arrange
+			const tmpDir = await mkdtemp(join(tmpdir(), 'pre-del-hook-test-'));
+			const gitRoot = tmpDir;
+			const branch = 'feature-branch';
+
+			try {
+				// Act & Assert - should throw (unlike post-deletion hook)
+				await expect(
+					Effect.runPromise(
+						executeWorktreePreDeletionHook(
+							'exit 1',
+							tmpDir,
+							branch,
+							gitRoot,
+							true,
+						),
+					),
+				).rejects.toThrow();
+			} finally {
+				// Cleanup
+				await rm(tmpDir, {recursive: true});
+			}
+		});
+
+		it('should execute in worktree directory (not git root)', async () => {
+			// Arrange
+			const tmpWorktreeDir = await mkdtemp(
+				join(tmpdir(), 'pre-del-hook-worktree-'),
+			);
+			const tmpGitRootDir = await mkdtemp(
+				join(tmpdir(), 'pre-del-hook-gitroot-'),
+			);
+			const branch = 'feature-branch';
+			const outputFile = join(tmpWorktreeDir, 'cwd.txt');
+
+			try {
+				// Act - write current directory to file
+				await Effect.runPromise(
+					executeWorktreePreDeletionHook(
+						`pwd > "${outputFile}"`,
+						tmpWorktreeDir,
+						branch,
+						tmpGitRootDir,
+						true,
+					),
+				);
+
+				// Read the output
+				const output = await readFile(outputFile, 'utf-8');
+
+				// Assert - should be executed in worktree path, not git root
+				const expectedPath = await realpath(tmpWorktreeDir);
+				const actualPath = await realpath(output.trim());
+				expect(actualPath).toBe(expectedPath);
+
+				// Also verify it's not the git root path
+				expect(output.trim()).not.toBe(tmpGitRootDir);
+			} finally {
+				// Cleanup
+				await rm(tmpWorktreeDir, {recursive: true});
+				await rm(tmpGitRootDir, {recursive: true});
+			}
+		});
+
+		it('should pass environment variables correctly', async () => {
+			// Arrange
+			const tmpDir = await mkdtemp(join(tmpdir(), 'pre-del-hook-env-test-'));
+			const gitRoot = tmpDir;
+			const branch = 'feature-branch';
+			const outputFile = join(tmpDir, 'env.txt');
+
+			try {
+				// Act - write environment variables to file
+				await Effect.runPromise(
+					executeWorktreePreDeletionHook(
+						`echo "PATH:$CCMANAGER_WORKTREE_PATH|BRANCH:$CCMANAGER_WORKTREE_BRANCH|ROOT:$CCMANAGER_GIT_ROOT|DEL:$CCMANAGER_DELETE_BRANCH" > "${outputFile}"`,
+						tmpDir,
+						branch,
+						gitRoot,
+						true,
+					),
+				);
+
+				// Read the output
+				const output = await readFile(outputFile, 'utf-8');
+
+				// Assert - environment variables should be set correctly
+				expect(output.trim()).toBe(
+					`PATH:${tmpDir}|BRANCH:${branch}|ROOT:${gitRoot}|DEL:true`,
+				);
+			} finally {
+				// Cleanup
+				await rm(tmpDir, {recursive: true});
+			}
+		});
+
+		it('should pass deleteBranch=false correctly', async () => {
+			// Arrange
+			const tmpDir = await mkdtemp(join(tmpdir(), 'pre-del-hook-env-test-'));
+			const gitRoot = tmpDir;
+			const branch = 'feature-branch';
+			const outputFile = join(tmpDir, 'env.txt');
+
+			try {
+				// Act - write environment variables to file
+				await Effect.runPromise(
+					executeWorktreePreDeletionHook(
+						`echo "DEL:$CCMANAGER_DELETE_BRANCH" > "${outputFile}"`,
+						tmpDir,
+						branch,
+						gitRoot,
+						false,
+					),
+				);
+
+				// Read the output
+				const output = await readFile(outputFile, 'utf-8');
+
+				// Assert - deleteBranch should be false
+				expect(output.trim()).toBe('DEL:false');
+			} finally {
+				// Cleanup
+				await rm(tmpDir, {recursive: true});
+			}
+		});
+
+		it('should include stderr in error message on failure', async () => {
+			// Arrange
+			const tmpDir = await mkdtemp(join(tmpdir(), 'pre-del-hook-stderr-test-'));
+			const branch = 'feature-branch';
+
+			try {
+				// Act & Assert - should include stderr in error
+				await expect(
+					Effect.runPromise(
+						executeWorktreePreDeletionHook(
+							'>&2 echo "Pre-deletion validation failed"; exit 1',
+							tmpDir,
+							branch,
+							tmpDir,
+							true,
+						),
+					),
+				).rejects.toThrow(
+					'Hook exited with code 1\nStderr: Pre-deletion validation failed\n',
+				);
+			} finally {
+				// Cleanup
+				await rm(tmpDir, {recursive: true});
+			}
+		});
+	});
+
+	describe('executeWorktreePostDeletionHook (real execution)', () => {
+		it('should not throw even when command fails', async () => {
+			// Arrange
+			const tmpDir = await mkdtemp(join(tmpdir(), 'post-del-hook-test-'));
+
+			try {
+				// Act & Assert - should not throw even with failing command
+				await expect(
+					Effect.runPromise(
+						executeWorktreePostDeletionHook(
+							'exit 1',
+							'/nonexistent/worktree',
+							'test-branch',
+							tmpDir,
+							true,
+						),
+					),
+				).resolves.toBeUndefined();
+			} finally {
+				// Cleanup
+				await rm(tmpDir, {recursive: true});
+			}
+		});
+
+		it('should execute in git root directory (not worktree path)', async () => {
+			// Arrange
+			const tmpGitRootDir = await mkdtemp(
+				join(tmpdir(), 'post-del-hook-gitroot-'),
+			);
+			const outputFile = join(tmpGitRootDir, 'cwd.txt');
+			const worktreePath = '/nonexistent/deleted/worktree';
+
+			try {
+				// Act - write current directory to file
+				await Effect.runPromise(
+					executeWorktreePostDeletionHook(
+						`pwd > "${outputFile}"`,
+						worktreePath,
+						'test-branch',
+						tmpGitRootDir,
+						true,
+					),
+				);
+
+				// Read the output
+				const output = await readFile(outputFile, 'utf-8');
+
+				// Assert - should be executed in git root, not worktree path
+				const expectedPath = await realpath(tmpGitRootDir);
+				const actualPath = await realpath(output.trim());
+				expect(actualPath).toBe(expectedPath);
+
+				// Also verify it's not the worktree path
+				expect(output.trim()).not.toBe(worktreePath);
+			} finally {
+				// Cleanup
+				await rm(tmpGitRootDir, {recursive: true});
+			}
+		});
+
+		it('should pass environment variables correctly', async () => {
+			// Arrange
+			const tmpDir = await mkdtemp(join(tmpdir(), 'post-del-hook-env-test-'));
+			const worktreePath = '/deleted/worktree/path';
+			const branch = 'deleted-branch';
+			const outputFile = join(tmpDir, 'env.txt');
+
+			try {
+				// Act - write environment variables to file
+				await Effect.runPromise(
+					executeWorktreePostDeletionHook(
+						`echo "PATH:$CCMANAGER_WORKTREE_PATH|BRANCH:$CCMANAGER_WORKTREE_BRANCH|ROOT:$CCMANAGER_GIT_ROOT|DEL:$CCMANAGER_DELETE_BRANCH" > "${outputFile}"`,
+						worktreePath,
+						branch,
+						tmpDir,
+						false,
+					),
+				);
+
+				// Read the output
+				const output = await readFile(outputFile, 'utf-8');
+
+				// Assert - environment variables should be set correctly
+				expect(output.trim()).toBe(
+					`PATH:${worktreePath}|BRANCH:${branch}|ROOT:${tmpDir}|DEL:false`,
+				);
 			} finally {
 				// Cleanup
 				await rm(tmpDir, {recursive: true});

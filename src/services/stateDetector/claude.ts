@@ -99,6 +99,11 @@ export class ClaudeStateDetector extends BaseStateDetector {
 			return currentState;
 		}
 
+		// Check for rate limit message
+		if (fullLowerContent.includes("you've hit your limit")) {
+			return 'rate_limited';
+		}
+
 		// Check for "Do you want" or "Would you like" pattern with options
 		// Handles both simple ("Do you want...\nYes") and complex (numbered options) formats
 		if (

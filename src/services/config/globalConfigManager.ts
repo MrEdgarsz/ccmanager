@@ -16,6 +16,7 @@ import {
 	MergeConfig,
 	DEFAULT_SHORTCUTS,
 	IConfigEditor,
+	RateLimitAutoRestartConfig,
 } from '../../types/index.js';
 import {DEFAULT_TIMEOUT_SECONDS} from '../../constants/autoApproval.js';
 
@@ -123,6 +124,12 @@ class GlobalConfigManager implements IConfigEditor {
 			) {
 				this.config.autoApproval.timeout = DEFAULT_TIMEOUT_SECONDS;
 			}
+		}
+
+		if (!this.config.rateLimitAutoRestart) {
+			this.config.rateLimitAutoRestart = {
+				enabled: false,
+			};
 		}
 
 		// Migrate legacy command config to presets if needed
@@ -244,6 +251,15 @@ class GlobalConfigManager implements IConfigEditor {
 
 	setCommandPresets(presets: CommandPresetsConfig): void {
 		this.config.commandPresets = presets;
+		this.saveConfig();
+	}
+
+	getRateLimitAutoRestartConfig(): RateLimitAutoRestartConfig | undefined {
+		return this.config.rateLimitAutoRestart;
+	}
+
+	setRateLimitAutoRestartConfig(value: RateLimitAutoRestartConfig): void {
+		this.config.rateLimitAutoRestart = value;
 		this.saveConfig();
 	}
 

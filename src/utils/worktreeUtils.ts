@@ -225,9 +225,18 @@ function buildSessionItem(
 	sessionSuffix: string,
 ): SessionItem {
 	const stateData = session?.stateMutex.getSnapshot();
-	const status = stateData
-		? ` [${getStatusDisplay(stateData.state, stateData.backgroundTaskCount, stateData.teamMemberCount)}]`
-		: '';
+	let status = '';
+	if (stateData) {
+		if (stateData.state === 'rate_limited' && stateData.rateLimitResetTime) {
+			const minutesRemaining = Math.max(
+				0,
+				Math.ceil((stateData.rateLimitResetTime - Date.now()) / 60_000),
+			);
+			status = ` [\u23f3 Rate Limited (resets in ${minutesRemaining}m)]`;
+		} else {
+			status = ` [${getStatusDisplay(stateData.state, stateData.backgroundTaskCount, stateData.teamMemberCount)}]`;
+		}
+	}
 	const fullBranchName = wt.branch
 		? wt.branch.replace('refs/heads/', '')
 		: 'detached';

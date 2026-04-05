@@ -629,6 +629,64 @@ describe('ClaudeStateDetector', () => {
 		});
 	});
 
+	describe('detectState - rate limit detection', () => {
+		it('should detect rate_limited when "You\'ve hit your limit" with time format is present', () => {
+			// Arrange
+			terminal = createMockTerminal([
+				'Some output',
+				"You've hit your limit · resets 7pm (Europe/Warsaw)",
+			]);
+
+			// Act
+			const state = detector.detectState(terminal, 'idle');
+
+			// Assert
+			expect(state).toBe('rate_limited');
+		});
+
+		it('should detect rate_limited when "You\'ve hit your limit" with date format is present', () => {
+			// Arrange
+			terminal = createMockTerminal([
+				'Some output',
+				"You've hit your limit · resets Feb 11, 7pm (America/New_York)",
+			]);
+
+			// Act
+			const state = detector.detectState(terminal, 'idle');
+
+			// Assert
+			expect(state).toBe('rate_limited');
+		});
+
+		it('should detect rate_limited case-insensitively', () => {
+			// Arrange
+			terminal = createMockTerminal([
+				'Some output',
+				"YOU'VE HIT YOUR LIMIT · resets 3pm (UTC)",
+			]);
+
+			// Act
+			const state = detector.detectState(terminal, 'idle');
+
+			// Assert
+			expect(state).toBe('rate_limited');
+		});
+
+		it('should not detect rate_limited when "you\'ve hit your limit" is not present', () => {
+			// Arrange
+			terminal = createMockTerminal([
+				'Some output about limits',
+				'You have reached the end',
+			]);
+
+			// Act
+			const state = detector.detectState(terminal, 'idle');
+
+			// Assert
+			expect(state).not.toBe('rate_limited');
+		});
+	});
+
 	describe('detectBackgroundTask', () => {
 		it('should return count 1 when "1 background task" is in status bar', () => {
 			// Arrange

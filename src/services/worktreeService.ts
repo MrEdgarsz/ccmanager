@@ -17,6 +17,8 @@ import {
 import {
 	executeWorktreePostCreationHook,
 	executeWorktreePreCreationHook,
+	executeWorktreePreDeletionHook,
+	executeWorktreePostDeletionHook,
 } from '../utils/hookExecutor.js';
 import {configReader} from './config/configReader.js';
 
@@ -688,7 +690,7 @@ export class WorktreeService {
 			Effect.try({
 				try: () => {
 					const output = execSync('git worktree list --porcelain', {
-						cwd: self.rootPath,
+						cwd: self.gitRootPath,
 						encoding: 'utf8',
 					});
 
@@ -1068,11 +1070,39 @@ export class WorktreeService {
 				);
 			}
 
+			const deleteBranch = options?.deleteBranch ?? true;
+			const branchName = worktree.branch
+				? worktree.branch.replace('refs/heads/', '')
+				: '';
+
+			// Execute pre-deletion hook if configured (BEFORE git worktree remove)
+			const worktreeHooksConfig = configReader.getWorktreeHooks();
+			if (
+				worktreeHooksConfig.pre_deletion?.enabled &&
+				worktreeHooksConfig.pre_deletion?.command
+			) {
+				yield* Effect.mapError(
+					executeWorktreePreDeletionHook(
+						worktreeHooksConfig.pre_deletion.command,
+						worktreePath,
+						branchName,
+						self.gitRootPath,
+						deleteBranch,
+					),
+					error =>
+						new GitError({
+							command: `pre_deletion hook: ${error.command}`,
+							exitCode: error.exitCode ?? 1,
+							stderr: error.message,
+						}),
+				);
+			}
+
 			// Remove the worktree
 			yield* Effect.try({
 				try: () => {
 					execSync(`git worktree remove "${worktreePath}" --force`, {
-						cwd: self.rootPath,
+						cwd: self.gitRootPath,
 						encoding: 'utf8',
 					});
 				},
@@ -1092,14 +1122,12 @@ export class WorktreeService {
 			});
 
 			// Delete the branch if requested (default to true for backward compatibility)
-			const deleteBranch = options?.deleteBranch ?? true;
 			if (deleteBranch && worktree.branch) {
-				const branchName = worktree.branch.replace('refs/heads/', '');
 				yield* Effect.catchAll(
 					Effect.try({
 						try: () => {
 							execSync(`git branch -D "${branchName}"`, {
-								cwd: self.rootPath,
+								cwd: self.gitRootPath,
 								encoding: 'utf8',
 							});
 						},
@@ -1110,6 +1138,20 @@ export class WorktreeService {
 						// This is not a fatal error
 						return Effect.succeed(undefined);
 					},
+				);
+			}
+
+			// Execute post-deletion hook if configured (AFTER worktree removal and branch deletion)
+			if (
+				worktreeHooksConfig.post_deletion?.enabled &&
+				worktreeHooksConfig.post_deletion?.command
+			) {
+				yield* executeWorktreePostDeletionHook(
+					worktreeHooksConfig.post_deletion.command,
+					worktreePath,
+					branchName,
+					self.gitRootPath,
+					deleteBranch,
 				);
 			}
 		});

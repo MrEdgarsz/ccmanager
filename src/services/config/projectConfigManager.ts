@@ -15,6 +15,7 @@ import {
 	MergeConfig,
 	IConfigEditor,
 	AutoApprovalConfig,
+	RateLimitAutoRestartConfig,
 } from '../../types/index.js';
 import {ENV_VARS} from '../../constants/env.js';
 import {getGitRepositoryRoot} from '../../utils/gitUtils.js';
@@ -152,9 +153,19 @@ class ProjectConfigManager implements IConfigEditor {
 		return this.projectConfig?.autoApproval;
 	}
 
+	getRateLimitAutoRestartConfig(): RateLimitAutoRestartConfig | undefined {
+		return this.projectConfig?.rateLimitAutoRestart;
+	}
+
 	setAutoApprovalConfig(value: AutoApprovalConfig): void {
 		const config = this.ensureProjectConfig();
 		config.autoApproval = value;
+		this.saveProjectConfig();
+	}
+
+	setRateLimitAutoRestartConfig(value: RateLimitAutoRestartConfig): void {
+		const config = this.ensureProjectConfig();
+		config.rateLimitAutoRestart = value;
 		this.saveProjectConfig();
 	}
 

@@ -175,6 +175,68 @@ export function executeWorktreePostCreationHook(
 }
 
 /**
+ * Execute a worktree pre-deletion hook using Effect
+ * Errors propagate to abort worktree deletion - this is intentional
+ *
+ * @param {string} command - Shell command to execute
+ * @param {string} worktreePath - Path of the worktree being deleted (working directory for the hook)
+ * @param {string} branch - Branch name of the worktree being deleted
+ * @param {string} gitRoot - Git repository root
+ * @param {boolean} deleteBranch - Whether the branch will also be deleted
+ * @returns {Effect.Effect<void, ProcessError>} Effect that succeeds on hook completion or fails with ProcessError
+ */
+export function executeWorktreePreDeletionHook(
+	command: string,
+	worktreePath: string,
+	branch: string,
+	gitRoot: string,
+	deleteBranch: boolean,
+): Effect.Effect<void, ProcessError> {
+	const environment: HookEnvironment = {
+		CCMANAGER_WORKTREE_PATH: worktreePath,
+		CCMANAGER_WORKTREE_BRANCH: branch,
+		CCMANAGER_GIT_ROOT: gitRoot,
+		CCMANAGER_DELETE_BRANCH: deleteBranch ? 'true' : 'false',
+	};
+
+	// Execute in worktree directory (it still exists at this point)
+	// NO Effect.catchAll - errors must propagate to abort deletion
+	return executeHook(command, worktreePath, environment);
+}
+
+/**
+ * Execute a worktree post-deletion hook using Effect
+ * Errors are caught and logged but do not break the main flow
+ *
+ * @param {string} command - Shell command to execute
+ * @param {string} worktreePath - Path of the worktree that was deleted (no longer exists)
+ * @param {string} branch - Branch name of the deleted worktree
+ * @param {string} gitRoot - Git repository root (working directory for the hook)
+ * @param {boolean} deleteBranch - Whether the branch was also deleted
+ * @returns {Effect.Effect<void, never>} Effect that always succeeds
+ */
+export function executeWorktreePostDeletionHook(
+	command: string,
+	worktreePath: string,
+	branch: string,
+	gitRoot: string,
+	deleteBranch: boolean,
+): Effect.Effect<void, never> {
+	const environment: HookEnvironment = {
+		CCMANAGER_WORKTREE_PATH: worktreePath,
+		CCMANAGER_WORKTREE_BRANCH: branch,
+		CCMANAGER_GIT_ROOT: gitRoot,
+		CCMANAGER_DELETE_BRANCH: deleteBranch ? 'true' : 'false',
+	};
+
+	return Effect.catchAll(executeHook(command, gitRoot, environment), error => {
+		// Log error but don't throw - hooks should not break the main flow
+		console.error(`Failed to execute post-deletion hook: ${error.message}`);
+		return Effect.void;
+	});
+}
+
+/**
  * Execute a session status change hook using Effect
  * Errors are caught and logged but do not break the main flow
  */

@@ -118,6 +118,7 @@ function sessionSortKey(session: ISession): number {
 			return 0;
 		case 'waiting_input':
 		case 'pending_auto_approval':
+		case 'rate_limited':
 			return 1;
 		case 'idle':
 			return 2;

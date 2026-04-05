@@ -4,6 +4,7 @@ export const STATUS_ICONS = {
 	BUSY: '●',
 	WAITING: '◐',
 	IDLE: '○',
+	RATE_LIMITED: '⏳',
 } as const;
 
 export const STATUS_LABELS = {
@@ -11,6 +12,7 @@ export const STATUS_LABELS = {
 	WAITING: 'Waiting',
 	PENDING_AUTO_APPROVAL: 'Pending Auto Approval',
 	IDLE: 'Idle',
+	RATE_LIMITED: 'Rate Limited',
 } as const;
 
 export const STATUS_TAGS = {
@@ -54,6 +56,8 @@ const getBaseStatusDisplay = (status: SessionState): string => {
 			return `${STATUS_ICONS.WAITING} ${STATUS_LABELS.PENDING_AUTO_APPROVAL}`;
 		case 'idle':
 			return `${STATUS_ICONS.IDLE} ${STATUS_LABELS.IDLE}`;
+		case 'rate_limited':
+			return `${STATUS_ICONS.RATE_LIMITED} ${STATUS_LABELS.RATE_LIMITED}`;
 	}
 };
 

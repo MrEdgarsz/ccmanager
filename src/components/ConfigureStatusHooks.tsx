@@ -21,6 +21,7 @@ const STATUS_LABELS: Record<SessionState, string> = {
 	busy: 'Busy',
 	waiting_input: 'Waiting for Input',
 	pending_auto_approval: 'Pending Auto Approval',
+	rate_limited: 'Rate Limited',
 };
 
 const ConfigureStatusHooks: React.FC<ConfigureStatusHooksProps> = ({
