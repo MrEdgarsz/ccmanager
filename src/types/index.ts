@@ -48,6 +48,7 @@ export interface Session {
 	isActive: boolean;
 	terminal: Terminal; // Virtual terminal for state detection (xterm Terminal instance)
 	serializer: SerializeAddon; // Serialize addon for restoring terminal state
+	restoreScrollbackBaseLine: number; // Oldest normal-buffer line eligible for restore replay
 	stateCheckInterval: NodeJS.Timeout | undefined; // Interval for checking terminal state
 	isPrimaryCommand: boolean; // Track if process was started with main command args
 	presetName: string | undefined; // Name of the command preset used for this session
@@ -56,7 +57,7 @@ export interface Session {
 	/**
 	 * Mutex-protected session state data.
 	 * Access via stateMutex.runExclusive() or stateMutex.update() to ensure thread-safe operations.
-	 * Contains: state, pendingState, pendingStateStart, autoApprovalFailed, autoApprovalReason, autoApprovalAbortController
+	 * Contains: state, autoApprovalFailed, autoApprovalReason, autoApprovalAbortController, backgroundTaskCount, teamMemberCount
 	 */
 	stateMutex: Mutex<SessionStateData>;
 	/**
@@ -144,6 +145,7 @@ export interface WorktreeConfig {
 	copySessionData?: boolean; // Whether to copy Claude session data by default
 	sortByLastSession?: boolean; // Whether to sort worktrees by last opened session
 	autoUseDefaultBranch?: boolean; // Whether to automatically use default branch as base branch
+	includeRemoteBranches?: boolean; // Whether to include remote branches in base branch selection
 }
 
 export interface MergeConfig {
