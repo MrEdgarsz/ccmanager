@@ -30,6 +30,7 @@ export type NewWorktreeRequest =
 			baseBranch: string;
 			copySessionData: boolean;
 			copyClaudeDirectory: boolean;
+			skipHooks: boolean;
 	  }
 	| {
 			creationMode: 'prompt';
@@ -41,6 +42,7 @@ export type NewWorktreeRequest =
 			initialPrompt: string;
 			copySessionData: boolean;
 			copyClaudeDirectory: boolean;
+			skipHooks: boolean;
 			branch?: never;
 	  };
 
@@ -53,7 +55,8 @@ type Step =
 	| 'auto-preset'
 	| 'auto-prompt'
 	| 'copy-settings'
-	| 'copy-session';
+	| 'copy-session'
+	| 'skip-hooks';
 
 interface BranchItem {
 	label: string;
@@ -87,6 +90,7 @@ const NewWorktree: React.FC<NewWorktreeProps> = ({
 	const [copySessionData, setCopySessionData] = useState(
 		worktreeConfig.copySessionData ?? true,
 	);
+	const [skipHooks, setSkipHooks] = useState(false);
 	const [selectedPresetId, setSelectedPresetId] = useState(
 		presetsConfig.defaultPresetId,
 	);
@@ -301,7 +305,9 @@ const NewWorktree: React.FC<NewWorktreeProps> = ({
 		}
 
 		const branchForPath =
-			step === 'copy-session' && branch ? branch : 'generated-from-prompt';
+			(step === 'copy-session' || step === 'skip-hooks') && branch
+				? branch
+				: 'generated-from-prompt';
 
 		return generateWorktreeDirectory(
 			projectPath || process.cwd(),
@@ -312,13 +318,22 @@ const NewWorktree: React.FC<NewWorktreeProps> = ({
 
 	const handleCopySessionSelect = (item: {label: string; value: string}) => {
 		const shouldCopy = item.value === 'yes';
-		const resolvedPath = getResolvedPath();
 
 		setCopySessionData(shouldCopy);
 
 		if (step !== 'copy-session') {
 			return;
 		}
+
+		setStep('skip-hooks');
+	};
+
+	const handleSkipHooksSelect = (item: {label: string; value: string}) => {
+		const runHooks = item.value === 'yes';
+		const shouldSkipHooks = !runHooks;
+		const resolvedPath = getResolvedPath();
+
+		setSkipHooks(shouldSkipHooks);
 
 		if (initialPrompt && selectedPresetId) {
 			onComplete({
@@ -331,8 +346,9 @@ const NewWorktree: React.FC<NewWorktreeProps> = ({
 				baseBranch,
 				presetId: selectedPresetId,
 				initialPrompt,
-				copySessionData: shouldCopy,
+				copySessionData,
 				copyClaudeDirectory,
+				skipHooks: shouldSkipHooks,
 			});
 			return;
 		}
@@ -342,8 +358,9 @@ const NewWorktree: React.FC<NewWorktreeProps> = ({
 			path: resolvedPath,
 			branch,
 			baseBranch,
-			copySessionData: shouldCopy,
+			copySessionData,
 			copyClaudeDirectory,
+			skipHooks: shouldSkipHooks,
 		});
 	};
 
@@ -705,6 +722,29 @@ const NewWorktree: React.FC<NewWorktreeProps> = ({
 						]}
 						onSelect={handleCopySessionSelect}
 						initialIndex={copySessionData ? 0 : 1}
+					/>
+				</Box>
+			)}
+
+			{step === 'skip-hooks' && (
+				<Box flexDirection="column">
+					<Box marginBottom={1}>
+						<Text>Run worktree hooks for this worktree?</Text>
+					</Box>
+					<Box marginBottom={1}>
+						<Text dimColor>
+							Choose &quot;No&quot; to skip pre_creation and post_creation hooks
+							for this worktree only. Useful when hooks are slow or you want a
+							quick scratch worktree.
+						</Text>
+					</Box>
+					<SelectInput
+						items={[
+							{label: '✅ Yes, run hooks', value: 'yes'},
+							{label: '❌ No, skip hooks', value: 'no'},
+						]}
+						onSelect={handleSkipHooksSelect}
+						initialIndex={skipHooks ? 1 : 0}
 					/>
 				</Box>
 			)}

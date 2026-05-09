@@ -7,7 +7,7 @@ import {hasUncommittedChanges} from '../utils/gitUtils.js';
 
 interface DeleteConfirmationProps {
 	worktrees: Array<{path: string; branch?: string}>;
-	onConfirm: (deleteBranch: boolean) => void;
+	onConfirm: (deleteBranch: boolean, skipHooks: boolean) => void;
 	onCancel: () => void;
 }
 
@@ -20,8 +20,13 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 	const hasAnyBranches = worktrees.some(wt => wt.branch);
 
 	const [deleteBranch, setDeleteBranch] = useState(true);
+	const [skipHooks, setSkipHooks] = useState(false);
 	const [view, setView] = useState<
-		'checking-uncommitted' | 'uncommitted-warning' | 'options' | 'confirm'
+		| 'checking-uncommitted'
+		| 'uncommitted-warning'
+		| 'options'
+		| 'skip-hooks'
+		| 'confirm'
 	>('checking-uncommitted');
 	const [focusedOption, setFocusedOption] = useState<
 		'deleteBranch' | 'keepBranch'
@@ -43,7 +48,7 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 			} else if (hasAnyBranches) {
 				setView('options');
 			} else {
-				setView('confirm');
+				setView('skip-hooks');
 			}
 		};
 
@@ -69,7 +74,7 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 
 	const handleActionSelect = (value: string) => {
 		if (value === 'confirm') {
-			onConfirm(deleteBranch);
+			onConfirm(deleteBranch, skipHooks);
 		} else {
 			onCancel();
 		}
@@ -78,8 +83,8 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 	// Handle keyboard input for branch options view
 	const handleBranchOptionsInput = (input: string, key: Key): boolean => {
 		if (key['return']) {
-			// Move to confirm view when Enter is pressed
-			setView('confirm');
+			// Move to skip-hooks view when Enter is pressed
+			setView('skip-hooks');
 			return true;
 		} else if (input === ' ') {
 			// Toggle selection on space for radio buttons
@@ -91,6 +96,11 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 			return true;
 		}
 		return false;
+	};
+
+	const handleSkipHooksSelect = (value: string) => {
+		setSkipHooks(value === 'skip');
+		setView('confirm');
 	};
 
 	useInput((input, key) => {
@@ -203,7 +213,7 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 				if (hasAnyBranches) {
 					setView('options');
 				} else {
-					setView('confirm');
+					setView('skip-hooks');
 				}
 			} else {
 				onCancel();
@@ -271,6 +281,50 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 		);
 	}
 
+	if (view === 'skip-hooks') {
+		const skipHooksTitle = (
+			<Text bold color="red">
+				⚠️ Delete Confirmation
+			</Text>
+		);
+
+		const skipHooksHint = (
+			<Text dimColor>
+				Use ↑↓/j/k to navigate, Enter to select,{' '}
+				{shortcutManager.getShortcutDisplay('cancel')} to cancel
+			</Text>
+		);
+
+		const skipHooksMessage = (
+			<Box flexDirection="column">
+				<Text>Run worktree hooks for this deletion?</Text>
+				<Box marginTop={1}>
+					<Text dimColor>
+						Choose &quot;No&quot; to skip pre_deletion and post_deletion hooks
+						for this deletion only. Useful when hooks are slow or you want a
+						quick teardown.
+					</Text>
+				</Box>
+			</Box>
+		);
+
+		return (
+			<Confirmation
+				title={skipHooksTitle}
+				message={skipHooksMessage}
+				options={[
+					{label: 'Yes, run hooks', value: 'run', color: 'green'},
+					{label: 'No, skip hooks', value: 'skip', color: 'yellow'},
+				]}
+				onSelect={handleSkipHooksSelect}
+				initialIndex={skipHooks ? 1 : 0}
+				hint={skipHooksHint}
+				onCancel={onCancel}
+				onEscape={hasAnyBranches ? () => setView('options') : undefined}
+			/>
+		);
+	}
+
 	// Confirmation view (either after selecting branch option or if no branches)
 	const confirmHint = (
 		<Text dimColor>
@@ -290,6 +344,14 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 					</Text>
 				</Box>
 			)}
+			{view === 'confirm' && (
+				<Box marginTop={1} flexDirection="column">
+					<Text bold>Hook option selected:</Text>
+					<Text color="yellow">
+						{skipHooks ? '✓ Skip worktree hooks' : '✓ Run worktree hooks'}
+					</Text>
+				</Box>
+			)}
 		</Box>
 	);
 
@@ -305,11 +367,7 @@ const DeleteConfirmation: React.FC<DeleteConfirmationProps> = ({
 			initialIndex={1} // Default to Cancel for safety
 			hint={confirmHint}
 			onCancel={onCancel}
-			onEscape={
-				hasAnyBranches && view === 'confirm'
-					? () => setView('options')
-					: undefined
-			}
+			onEscape={view === 'confirm' ? () => setView('skip-hooks') : undefined}
 		/>
 	);
 };

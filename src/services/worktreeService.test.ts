@@ -962,6 +962,94 @@ branch refs/heads/feature
 			});
 			expect(result.postCreationHookError).toBe(hookError);
 		});
+
+		it('should skip pre_creation and post_creation hooks when skipHooks=true', async () => {
+			const {executeWorktreePreCreationHook, executeWorktreePostCreationHook} =
+				await import('../utils/hookExecutor.js');
+			const mockedPreHook = vi.mocked(executeWorktreePreCreationHook);
+			const mockedPostHook = vi.mocked(executeWorktreePostCreationHook);
+
+			mockedGetWorktreeHooks.mockReturnValue({
+				pre_creation: {command: 'echo pre', enabled: true},
+				post_creation: {command: 'echo post', enabled: true},
+			});
+
+			mockedExecSync.mockImplementation((cmd, _options) => {
+				if (typeof cmd === 'string') {
+					if (cmd === 'git rev-parse --git-common-dir') {
+						return '/fake/path/.git\n';
+					}
+					if (cmd.includes('rev-parse --verify')) {
+						throw new Error('Branch not found');
+					}
+					if (cmd.includes('git worktree add')) {
+						return '';
+					}
+				}
+				return '';
+			});
+
+			const effect = service.createWorktreeEffect(
+				'/path/to/worktree',
+				'new-feature',
+				'main',
+				false,
+				false,
+				true,
+			);
+			const result = await Effect.runPromise(effect);
+
+			expect(result.worktree).toMatchObject({
+				path: '/path/to/worktree',
+				branch: 'new-feature',
+			});
+			expect(mockedPreHook).not.toHaveBeenCalled();
+			expect(mockedPostHook).not.toHaveBeenCalled();
+		});
+
+		it('should run pre_creation and post_creation hooks when skipHooks=false', async () => {
+			const {executeWorktreePreCreationHook, executeWorktreePostCreationHook} =
+				await import('../utils/hookExecutor.js');
+			const mockedPreHook = vi.mocked(executeWorktreePreCreationHook);
+			const mockedPostHook = vi.mocked(executeWorktreePostCreationHook);
+
+			mockedPreHook.mockReturnValue(Effect.void);
+			mockedPostHook.mockReturnValue(Effect.void);
+
+			mockedGetWorktreeHooks.mockReturnValue({
+				pre_creation: {command: 'echo pre', enabled: true},
+				post_creation: {command: 'echo post', enabled: true},
+			});
+
+			mockedExecSync.mockImplementation((cmd, _options) => {
+				if (typeof cmd === 'string') {
+					if (cmd === 'git rev-parse --git-common-dir') {
+						return '/fake/path/.git\n';
+					}
+					if (cmd.includes('rev-parse --verify')) {
+						throw new Error('Branch not found');
+					}
+					if (cmd.includes('git worktree add')) {
+						return '';
+					}
+				}
+				return '';
+			});
+
+			await Effect.runPromise(
+				service.createWorktreeEffect(
+					'/path/to/worktree',
+					'new-feature',
+					'main',
+					false,
+					false,
+					false,
+				),
+			);
+
+			expect(mockedPreHook).toHaveBeenCalledTimes(1);
+			expect(mockedPostHook).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	describe('Effect-based deleteWorktree', () => {
@@ -1388,6 +1476,89 @@ branch refs/heads/feature
 				expect.any(String),
 				expect.any(Boolean),
 			);
+		});
+
+		it('should skip pre_deletion and post_deletion hooks when skipHooks=true', async () => {
+			mockedExecSync.mockImplementation((cmd, _options) => {
+				if (typeof cmd === 'string') {
+					if (cmd === 'git rev-parse --git-common-dir') {
+						return '/fake/path/.git\n';
+					}
+					if (cmd === 'git worktree list --porcelain') {
+						return `worktree /fake/path
+HEAD abcd1234
+branch refs/heads/main
+
+worktree /fake/path/feature
+HEAD efgh5678
+branch refs/heads/feature
+`;
+					}
+					if (cmd.includes('git worktree remove')) {
+						return '';
+					}
+					if (cmd.includes('git branch -D')) {
+						return '';
+					}
+				}
+				throw new Error('Command not mocked: ' + cmd);
+			});
+
+			mockedGetWorktreeHooks.mockReturnValue({
+				pre_deletion: {enabled: true, command: 'echo pre'},
+				post_deletion: {enabled: true, command: 'echo post'},
+			});
+
+			const effect = service.deleteWorktreeEffect('/fake/path/feature', {
+				skipHooks: true,
+			});
+			await Effect.runPromise(effect);
+
+			expect(mockedPreDeletionHook).not.toHaveBeenCalled();
+			expect(mockedPostDeletionHook).not.toHaveBeenCalled();
+		});
+
+		it('should run pre_deletion and post_deletion hooks when skipHooks=false', async () => {
+			mockedExecSync.mockImplementation((cmd, _options) => {
+				if (typeof cmd === 'string') {
+					if (cmd === 'git rev-parse --git-common-dir') {
+						return '/fake/path/.git\n';
+					}
+					if (cmd === 'git worktree list --porcelain') {
+						return `worktree /fake/path
+HEAD abcd1234
+branch refs/heads/main
+
+worktree /fake/path/feature
+HEAD efgh5678
+branch refs/heads/feature
+`;
+					}
+					if (cmd.includes('git worktree remove')) {
+						return '';
+					}
+					if (cmd.includes('git branch -D')) {
+						return '';
+					}
+				}
+				throw new Error('Command not mocked: ' + cmd);
+			});
+
+			mockedGetWorktreeHooks.mockReturnValue({
+				pre_deletion: {enabled: true, command: 'echo pre'},
+				post_deletion: {enabled: true, command: 'echo post'},
+			});
+
+			mockedPreDeletionHook.mockReturnValue(Effect.void);
+			mockedPostDeletionHook.mockReturnValue(Effect.void);
+
+			const effect = service.deleteWorktreeEffect('/fake/path/feature', {
+				skipHooks: false,
+			});
+			await Effect.runPromise(effect);
+
+			expect(mockedPreDeletionHook).toHaveBeenCalledTimes(1);
+			expect(mockedPostDeletionHook).toHaveBeenCalledTimes(1);
 		});
 	});
 

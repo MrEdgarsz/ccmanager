@@ -38,6 +38,7 @@ type NewWorktreeMockProps = {
 		baseBranch: string;
 		copySessionData: boolean;
 		copyClaudeDirectory: boolean;
+		skipHooks: boolean;
 		presetId?: string;
 		initialPrompt?: string;
 		projectPath?: string;
@@ -50,6 +51,7 @@ type DeleteWorktreeMockProps = {
 	onComplete: (
 		worktreePaths: string[],
 		deleteBranch: boolean,
+		skipHooks: boolean,
 	) => void | Promise<void>;
 	onCancel: () => void | Promise<void>;
 };
@@ -66,11 +68,12 @@ type CreateWorktreeEffect = (
 	baseBranch: string,
 	copySessionData: boolean,
 	copyClaudeDirectory: boolean,
+	skipHooks?: boolean,
 ) => EffectType.Effect<CreateWorktreeResult, unknown, never>;
 
 type DeleteWorktreeEffect = (
 	worktreePath: string,
-	options: {deleteBranch: boolean},
+	options: {deleteBranch: boolean; skipHooks?: boolean},
 ) => EffectType.Effect<void, unknown, never>;
 
 let App: AppComponent;
@@ -350,6 +353,7 @@ describe('App component loading state machine', () => {
 				baseBranch: 'main',
 				copySessionData: true,
 				copyClaudeDirectory: false,
+				skipHooks: false,
 			}),
 		);
 		await flush();
@@ -389,6 +393,7 @@ describe('App component loading state machine', () => {
 				initialPrompt: 'trim worktree name output',
 				copySessionData: false,
 				copyClaudeDirectory: false,
+				skipHooks: false,
 			}),
 		);
 
@@ -443,6 +448,7 @@ describe('App component loading state machine', () => {
 				baseBranch: 'main',
 				copySessionData: false,
 				copyClaudeDirectory: false,
+				skipHooks: false,
 			}),
 		);
 
@@ -486,6 +492,7 @@ describe('App component loading state machine', () => {
 				baseBranch: 'main',
 				copySessionData: false,
 				copyClaudeDirectory: false,
+				skipHooks: false,
 			}),
 		);
 
@@ -535,6 +542,7 @@ describe('App component loading state machine', () => {
 				baseBranch: 'main',
 				copySessionData: false,
 				copyClaudeDirectory: false,
+				skipHooks: false,
 			}),
 		);
 
@@ -590,6 +598,7 @@ describe('App component loading state machine', () => {
 				initialPrompt: 'trim worktree name output',
 				copySessionData: false,
 				copyClaudeDirectory: false,
+				skipHooks: false,
 			}),
 		);
 
@@ -633,6 +642,7 @@ describe('App component loading state machine', () => {
 				initialPrompt: 'trim worktree name output',
 				copySessionData: false,
 				copyClaudeDirectory: false,
+				skipHooks: false,
 			}),
 		);
 
@@ -674,7 +684,7 @@ describe('App component loading state machine', () => {
 
 		const deleteWorktree = deleteWorktreeProps!;
 		const deletePromise = Promise.resolve(
-			deleteWorktree.onComplete(['/tmp/test'], true),
+			deleteWorktree.onComplete(['/tmp/test'], true, false),
 		);
 		await flush();
 
@@ -686,6 +696,58 @@ describe('App component loading state machine', () => {
 		await waitForCondition(() => lastFrame()?.includes('Menu View') ?? false);
 
 		expect(lastFrame()).toContain('Menu View');
+
+		unmount();
+	});
+
+	it('forwards skipHooks=true through createWorktreeEffect', async () => {
+		const {unmount} = render(<App version="test" />);
+		await waitForCondition(() => Boolean(menuProps));
+
+		await Promise.resolve(menuProps!.onMenuAction({type: 'newWorktree'}));
+		await waitForCondition(() => Boolean(newWorktreeProps));
+
+		await Promise.resolve(
+			newWorktreeProps!.onComplete({
+				creationMode: 'manual',
+				path: '/tmp/test',
+				branch: 'feature',
+				baseBranch: 'main',
+				copySessionData: false,
+				copyClaudeDirectory: false,
+				skipHooks: true,
+			}),
+		);
+		await flush();
+
+		expect(createWorktreeEffectMock).toHaveBeenCalledWith(
+			'/tmp/test',
+			'feature',
+			'main',
+			false,
+			false,
+			true,
+		);
+
+		unmount();
+	});
+
+	it('forwards skipHooks=true through deleteWorktreeEffect', async () => {
+		const {unmount} = render(<App version="test" />);
+		await waitForCondition(() => Boolean(menuProps));
+
+		await Promise.resolve(menuProps!.onMenuAction({type: 'deleteWorktree'}));
+		await waitForCondition(() => Boolean(deleteWorktreeProps));
+
+		await Promise.resolve(
+			deleteWorktreeProps!.onComplete(['/tmp/test'], true, true),
+		);
+		await flush();
+
+		expect(deleteWorktreeEffectMock).toHaveBeenCalledWith('/tmp/test', {
+			deleteBranch: true,
+			skipHooks: true,
+		});
 
 		unmount();
 	});

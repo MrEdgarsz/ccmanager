@@ -895,6 +895,7 @@ export class WorktreeService {
 		baseBranch: string,
 		copySessionData = false,
 		copyClaudeDirectory = false,
+		skipHooks = false,
 	): Effect.Effect<
 		CreateWorktreeResult,
 		GitError | FileSystemError | ProcessError,
@@ -929,6 +930,7 @@ export class WorktreeService {
 				absoluteGitRoot,
 				copySessionData,
 				copyClaudeDirectory,
+				skipHooks,
 			});
 
 			// Check if branch exists
@@ -957,6 +959,7 @@ export class WorktreeService {
 				postCreationCommand: worktreeHooksConfig.post_creation?.command,
 			});
 			if (
+				!skipHooks &&
 				worktreeHooksConfig.pre_creation?.enabled &&
 				worktreeHooksConfig.pre_creation?.command
 			) {
@@ -1067,6 +1070,7 @@ export class WorktreeService {
 			};
 
 			if (
+				!skipHooks &&
 				worktreeHooks.post_creation?.enabled &&
 				worktreeHooks.post_creation?.command
 			) {
@@ -1120,7 +1124,7 @@ export class WorktreeService {
 	 */
 	deleteWorktreeEffect(
 		worktreePath: string,
-		options?: {deleteBranch?: boolean},
+		options?: {deleteBranch?: boolean; skipHooks?: boolean},
 	): Effect.Effect<void, GitError, never> {
 		// eslint-disable-next-line @typescript-eslint/no-this-alias
 		const self = this;
@@ -1167,6 +1171,7 @@ export class WorktreeService {
 			}
 
 			const deleteBranch = options?.deleteBranch ?? true;
+			const skipHooks = options?.skipHooks ?? false;
 			const branchName = worktree.branch
 				? worktree.branch.replace('refs/heads/', '')
 				: '';
@@ -1174,6 +1179,7 @@ export class WorktreeService {
 			// Execute pre-deletion hook if configured (BEFORE git worktree remove)
 			const worktreeHooksConfig = configReader.getWorktreeHooks();
 			if (
+				!skipHooks &&
 				worktreeHooksConfig.pre_deletion?.enabled &&
 				worktreeHooksConfig.pre_deletion?.command
 			) {
@@ -1239,6 +1245,7 @@ export class WorktreeService {
 
 			// Execute post-deletion hook if configured (AFTER worktree removal and branch deletion)
 			if (
+				!skipHooks &&
 				worktreeHooksConfig.post_deletion?.enabled &&
 				worktreeHooksConfig.post_deletion?.command
 			) {

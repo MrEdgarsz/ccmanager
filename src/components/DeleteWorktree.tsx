@@ -14,7 +14,11 @@ import SearchableList from './SearchableList.js';
 
 interface DeleteWorktreeProps {
 	projectPath?: string;
-	onComplete: (worktreePaths: string[], deleteBranch: boolean) => void;
+	onComplete: (
+		worktreePaths: string[],
+		deleteBranch: boolean,
+		skipHooks: boolean,
+	) => void;
 	onCancel: () => void;
 }
 
@@ -181,11 +185,11 @@ const DeleteWorktree: React.FC<DeleteWorktreeProps> = ({
 			index => worktrees[index]!,
 		);
 
-		const handleConfirm = (deleteBranch: boolean) => {
+		const handleConfirm = (deleteBranch: boolean, skipHooks: boolean) => {
 			const selectedPaths = Array.from(selectedIndices).map(
 				index => worktrees[index]!.path,
 			);
-			onComplete(selectedPaths, deleteBranch);
+			onComplete(selectedPaths, deleteBranch, skipHooks);
 		};
 
 		const handleCancel = () => {

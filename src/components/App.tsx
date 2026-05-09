@@ -114,6 +114,7 @@ const App: React.FC<AppProps> = ({
 		baseBranch: string;
 		copySessionData: boolean;
 		copyClaudeDirectory: boolean;
+		skipHooks: boolean;
 		presetId?: string;
 		initialPrompt?: string;
 		ambiguousError: AmbiguousBranchError;
@@ -420,6 +421,7 @@ const App: React.FC<AppProps> = ({
 			baseBranch: string;
 			copySessionData: boolean;
 			copyClaudeDirectory: boolean;
+			skipHooks: boolean;
 			presetId?: string;
 			initialPrompt?: string;
 		},
@@ -639,6 +641,7 @@ const App: React.FC<AppProps> = ({
 					request.baseBranch,
 					request.copySessionData,
 					request.copyClaudeDirectory,
+					request.skipHooks,
 				),
 			),
 		);
@@ -662,6 +665,7 @@ const App: React.FC<AppProps> = ({
 					baseBranch: request.baseBranch,
 					copySessionData: request.copySessionData,
 					copyClaudeDirectory: request.copyClaudeDirectory,
+					skipHooks: request.skipHooks,
 					presetId:
 						request.creationMode === 'prompt' ? request.presetId : undefined,
 					initialPrompt:
@@ -686,6 +690,7 @@ const App: React.FC<AppProps> = ({
 					baseBranch: request.baseBranch,
 					copySessionData: request.copySessionData,
 					copyClaudeDirectory: request.copyClaudeDirectory,
+					skipHooks: request.skipHooks,
 					presetId:
 						request.creationMode === 'prompt' ? request.presetId : undefined,
 					initialPrompt:
@@ -728,6 +733,7 @@ const App: React.FC<AppProps> = ({
 					selectedRemoteRef, // Use the selected remote reference
 					creationData.copySessionData,
 					creationData.copyClaudeDirectory,
+					creationData.skipHooks,
 				),
 			),
 		);
@@ -759,6 +765,7 @@ const App: React.FC<AppProps> = ({
 					baseBranch: selectedRemoteRef,
 					copySessionData: creationData.copySessionData,
 					copyClaudeDirectory: creationData.copyClaudeDirectory,
+					skipHooks: creationData.skipHooks,
 					presetId: creationData.presetId,
 					initialPrompt: creationData.initialPrompt,
 				},
@@ -775,6 +782,7 @@ const App: React.FC<AppProps> = ({
 	const handleDeleteWorktrees = async (
 		worktreePaths: string[],
 		deleteBranch: boolean,
+		skipHooks: boolean,
 	) => {
 		// Set loading context before showing loading view
 		setLoadingContext({deleteBranch});
@@ -798,7 +806,10 @@ const App: React.FC<AppProps> = ({
 
 			const result = await Effect.runPromise(
 				Effect.either(
-					worktreeService.deleteWorktreeEffect(path, {deleteBranch}),
+					worktreeService.deleteWorktreeEffect(path, {
+						deleteBranch,
+						skipHooks,
+					}),
 				),
 			);
 
