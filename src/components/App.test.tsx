@@ -282,7 +282,7 @@ beforeEach(() => {
 	newWorktreeProps = undefined;
 	deleteWorktreeProps = undefined;
 	sessionProps = undefined;
-	worktreeHookTracker.removeAllListeners();
+	worktreeHookTracker.reset();
 	createWorktreeEffectMock.mockReset();
 	deleteWorktreeEffectMock.mockReset();
 	runPostCreationHookEffectMock.mockReset();
@@ -869,6 +869,213 @@ describe('App component loading state machine', () => {
 			skipHooks: true,
 			onCoreDone: expect.any(Function),
 		});
+
+		unmount();
+	});
+
+	it('surfaces multiple background hook failures one at a time in arrival order', async () => {
+		const {lastFrame, stdin, unmount} = render(<App version="test" />);
+		await waitForCondition(() => Boolean(menuProps));
+		await waitForCondition(() => lastFrame()?.includes('Menu View') ?? false);
+
+		worktreeHookTracker.emit('failure', {
+			id: 'wht-1',
+			kind: 'post_creation',
+			worktreePath: '/tmp/a',
+			branch: 'a',
+			error: new ProcessError({
+				command: 'exit 1',
+				exitCode: 1,
+				message: 'first failure',
+			}),
+		});
+		worktreeHookTracker.emit('failure', {
+			id: 'wht-2',
+			kind: 'post_creation',
+			worktreePath: '/tmp/b',
+			branch: 'b',
+			error: new ProcessError({
+				command: 'exit 1',
+				exitCode: 1,
+				message: 'second failure',
+			}),
+		});
+
+		await waitForCondition(
+			() => lastFrame()?.includes('first failure') ?? false,
+		);
+		expect(lastFrame()).toContain('Post-creation hook failed');
+		expect(lastFrame()).not.toContain('second failure');
+
+		// Wait past the canReturnFromHookError grace period before dismissing.
+		await flush(120);
+		stdin.write('x');
+
+		// Second failure must surface next; the drain effect re-fires once the
+		// menu view re-mounts and pulls the queued failure off the front.
+		await waitForCondition(
+			() => lastFrame()?.includes('second failure') ?? false,
+			1000,
+		);
+		expect(lastFrame()).toContain('Post-creation hook failed');
+
+		await flush(120);
+		stdin.write('x');
+		await waitForCondition(
+			() => lastFrame()?.includes('Menu View') ?? false,
+			500,
+		);
+
+		unmount();
+	});
+
+	it('defers a hook failure raised while on a non-menu view until the user returns to the menu', async () => {
+		const {lastFrame, unmount} = render(<App version="test" />);
+		await waitForCondition(() => Boolean(menuProps));
+
+		// Navigate off the menu to the new-worktree view.
+		await Promise.resolve(menuProps!.onMenuAction({type: 'newWorktree'}));
+		await waitForCondition(() => Boolean(newWorktreeProps));
+		await waitForCondition(
+			() => lastFrame()?.includes('New Worktree View') ?? false,
+		);
+
+		// Emit a failure while a non-menu view is active.
+		worktreeHookTracker.emit('failure', {
+			id: 'wht-deferred',
+			kind: 'post_deletion',
+			worktreePath: '/tmp/deferred',
+			branch: 'deferred',
+			error: new ProcessError({
+				command: 'exit 1',
+				exitCode: 1,
+				message: 'deferred failure',
+			}),
+		});
+
+		await flush(40);
+		// Hook-error view must NOT have surfaced yet; we are still on new-worktree.
+		expect(lastFrame()).not.toContain('Worktree hook error');
+		expect(lastFrame()).toContain('New Worktree View');
+
+		// Return to menu via cancel; the queued failure should now surface.
+		await Promise.resolve(newWorktreeProps!.onCancel());
+		await waitForCondition(
+			() => lastFrame()?.includes('Worktree hook error') ?? false,
+		);
+		expect(lastFrame()).toContain('Post-deletion hook failed');
+		expect(lastFrame()).toContain('deferred failure');
+
+		unmount();
+	});
+
+	it('does not register a tracker entry when skipHooks=true on creation or deletion', async () => {
+		const {lastFrame, unmount} = render(<App version="test" />);
+		await waitForCondition(() => Boolean(menuProps));
+
+		// Creation with skipHooks=true.
+		await Promise.resolve(menuProps!.onMenuAction({type: 'newWorktree'}));
+		await waitForCondition(() => Boolean(newWorktreeProps));
+
+		await Promise.resolve(
+			newWorktreeProps!.onComplete({
+				creationMode: 'manual',
+				path: '/tmp/skip-create',
+				branch: 'skip-create',
+				baseBranch: 'main',
+				copySessionData: false,
+				copyClaudeDirectory: false,
+				skipHooks: true,
+			}),
+		);
+		await waitForCondition(() => lastFrame()?.includes('Menu View') ?? false);
+
+		expect(worktreeHookTracker.inFlightCount()).toBe(0);
+		expect(runPostCreationHookEffectMock).not.toHaveBeenCalled();
+
+		// Deletion with skipHooks=true.
+		await Promise.resolve(menuProps!.onMenuAction({type: 'deleteWorktree'}));
+		await waitForCondition(() => Boolean(deleteWorktreeProps));
+
+		await Promise.resolve(
+			deleteWorktreeProps!.onComplete(['/tmp/skip-delete'], true, true),
+		);
+		await waitForCondition(() => lastFrame()?.includes('Menu View') ?? false);
+
+		expect(worktreeHookTracker.inFlightCount()).toBe(0);
+		expect(runPostDeletionHookEffectMock).not.toHaveBeenCalled();
+
+		unmount();
+	});
+
+	it('detaches via Ctrl+E without aborting the in-flight Effect, and the post-creation hook still schedules', async () => {
+		let resolveCreate: (() => void) | undefined;
+
+		createWorktreeEffectMock.mockImplementation(
+			(
+				path: string,
+				branch: string,
+				_baseBranch: string,
+				_copy: boolean,
+				_claude: boolean,
+				_skip?: boolean,
+				onCoreDone?: () => void,
+			) =>
+				Effect.tryPromise({
+					try: () =>
+						new Promise<CreateWorktreeResult>(resolve => {
+							// Signal core git op done immediately so the detach hint shows.
+							onCoreDone?.();
+							resolveCreate = () =>
+								resolve({
+									worktree: {
+										path,
+										branch,
+										isMainWorktree: false,
+										hasSession: false,
+									} as Worktree,
+								});
+						}),
+					catch: (error: unknown) => error as never,
+				}),
+		);
+
+		const {lastFrame, stdin, unmount} = render(<App version="test" />);
+		await waitForCondition(() => Boolean(menuProps));
+
+		await Promise.resolve(menuProps!.onMenuAction({type: 'newWorktree'}));
+		await waitForCondition(() => Boolean(newWorktreeProps));
+
+		const completePromise = Promise.resolve(
+			newWorktreeProps!.onComplete({
+				creationMode: 'manual',
+				path: '/tmp/detach-create',
+				branch: 'detach-create',
+				baseBranch: 'main',
+				copySessionData: false,
+				copyClaudeDirectory: false,
+				skipHooks: false,
+			}),
+		);
+
+		// Wait for the detach hint indicating core-done milestone.
+		await waitForCondition(() => lastFrame()?.includes('to detach') ?? false);
+
+		// Send Ctrl+E to detach.
+		stdin.write('\x05');
+		await waitForCondition(() => lastFrame()?.includes('Menu View') ?? false);
+		expect(lastFrame()).toContain('Menu View');
+
+		// The Effect was NOT aborted — resolve it now and the tail of phase 1
+		// should still schedule the post-creation hook in the background.
+		resolveCreate?.();
+		await completePromise;
+
+		await waitForCondition(
+			() => runPostCreationHookEffectMock.mock.calls.length > 0,
+			500,
+		);
+		expect(runPostCreationHookEffectMock).toHaveBeenCalled();
 
 		unmount();
 	});
