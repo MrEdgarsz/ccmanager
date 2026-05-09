@@ -4,7 +4,6 @@ import type {SerializeAddon} from '@xterm/addon-serialize';
 import {GitStatus} from '../utils/gitStatus.js';
 import {Mutex, SessionStateData} from '../utils/mutex.js';
 import type {StateDetector} from '../services/stateDetector/types.js';
-import type {ProcessError} from './errors.js';
 
 export type Terminal = InstanceType<typeof pkg.Terminal>;
 
@@ -37,7 +36,12 @@ export interface Worktree {
 
 export interface CreateWorktreeResult {
 	worktree: Worktree;
-	postCreationHookError?: ProcessError;
+}
+
+export interface DeleteWorktreeResult {
+	worktreePath: string;
+	branch: string;
+	deleteBranch: boolean;
 }
 
 export interface Session {
@@ -113,11 +117,13 @@ export interface ShortcutKey {
 export interface ShortcutConfig {
 	returnToMenu: ShortcutKey;
 	cancel: ShortcutKey;
+	detach: ShortcutKey;
 }
 
 export const DEFAULT_SHORTCUTS: ShortcutConfig = {
 	returnToMenu: {ctrl: true, key: 'e'},
 	cancel: {key: 'escape'},
+	detach: {ctrl: true, key: 'e'},
 };
 
 export interface StatusHook {

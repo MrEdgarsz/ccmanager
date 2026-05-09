@@ -335,7 +335,11 @@ describe('MergeWorktree - Effect Integration', () => {
 
 		const mockGetEffect = Effect.succeed(mockWorktrees);
 		const mockMergeEffect = Effect.succeed(undefined);
-		const mockDeleteEffect = Effect.succeed(undefined);
+		const mockDeleteEffect = Effect.succeed({
+			worktreePath: '',
+			branch: '',
+			deleteBranch: true,
+		});
 
 		const mockGetWorktreesEffect = vi.fn(() => mockGetEffect);
 		const mockMergeWorktreeEffect = vi.fn(() => mockMergeEffect);

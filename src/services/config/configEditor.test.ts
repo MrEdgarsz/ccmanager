@@ -45,6 +45,7 @@ describe('ConfigEditor (global scope) - Command Presets', () => {
 			shortcuts: {
 				returnToMenu: {ctrl: true, key: 'e'},
 				cancel: {key: 'escape'},
+				detach: {ctrl: true, key: 'e'},
 			},
 		};
 

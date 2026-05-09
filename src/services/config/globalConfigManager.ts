@@ -169,7 +169,7 @@ class GlobalConfigManager implements IConfigEditor {
 	}
 
 	getShortcuts(): ShortcutConfig {
-		return this.config.shortcuts || DEFAULT_SHORTCUTS;
+		return {...DEFAULT_SHORTCUTS, ...(this.config.shortcuts ?? {})};
 	}
 
 	setShortcuts(shortcuts: ShortcutConfig): void {

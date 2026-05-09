@@ -916,23 +916,17 @@ branch refs/heads/feature
 			);
 		});
 
-		it('should return Worktree with postCreationHookError when post-creation hook fails', async () => {
+		it('should not run post_creation hook from createWorktreeEffect (now phase 2)', async () => {
 			const {executeWorktreePostCreationHook} =
 				await import('../utils/hookExecutor.js');
 			const mockedPostHook = vi.mocked(executeWorktreePostCreationHook);
-			const hookError = new ProcessError({
-				command: 'exit 1',
-				exitCode: 1,
-				message: 'Hook exited with code 1',
-			});
 
 			mockedGetWorktreeHooks.mockReturnValue({
 				post_creation: {
-					command: 'exit 1',
+					command: 'echo post',
 					enabled: true,
 				},
 			});
-			mockedPostHook.mockReturnValue(Effect.fail(hookError));
 			mockedExecSync.mockImplementation((cmd, _options) => {
 				if (typeof cmd === 'string') {
 					if (cmd === 'git rev-parse --git-common-dir') {
@@ -960,7 +954,7 @@ branch refs/heads/feature
 				path: '/path/to/worktree',
 				branch: 'new-feature',
 			});
-			expect(result.postCreationHookError).toBe(hookError);
+			expect(mockedPostHook).not.toHaveBeenCalled();
 		});
 
 		it('should skip pre_creation and post_creation hooks when skipHooks=true', async () => {
@@ -1007,7 +1001,7 @@ branch refs/heads/feature
 			expect(mockedPostHook).not.toHaveBeenCalled();
 		});
 
-		it('should run pre_creation and post_creation hooks when skipHooks=false', async () => {
+		it('should run pre_creation hook when skipHooks=false (post_creation is phase 2)', async () => {
 			const {executeWorktreePreCreationHook, executeWorktreePostCreationHook} =
 				await import('../utils/hookExecutor.js');
 			const mockedPreHook = vi.mocked(executeWorktreePreCreationHook);
@@ -1048,7 +1042,184 @@ branch refs/heads/feature
 			);
 
 			expect(mockedPreHook).toHaveBeenCalledTimes(1);
+			// post_creation is now phase 2 — runs separately via
+			// runPostCreationHookEffect, not from createWorktreeEffect.
+			expect(mockedPostHook).not.toHaveBeenCalled();
+		});
+
+		it('should fire onCoreDone callback after git worktree add succeeds', async () => {
+			mockedExecSync.mockImplementation((cmd, _options) => {
+				if (typeof cmd === 'string') {
+					if (cmd === 'git rev-parse --git-common-dir') {
+						return '/fake/path/.git\n';
+					}
+					if (cmd.includes('rev-parse --verify')) {
+						throw new Error('Branch not found');
+					}
+					if (cmd.includes('git worktree add')) {
+						return '';
+					}
+				}
+				return '';
+			});
+
+			const onCoreDone = vi.fn();
+			await Effect.runPromise(
+				service.createWorktreeEffect(
+					'/path/to/worktree',
+					'new-feature',
+					'main',
+					false,
+					false,
+					false,
+					onCoreDone,
+				),
+			);
+
+			expect(onCoreDone).toHaveBeenCalledTimes(1);
+		});
+
+		it('should NOT fire onCoreDone callback when git worktree add fails', async () => {
+			mockedExecSync.mockImplementation((cmd, _options) => {
+				if (typeof cmd === 'string') {
+					if (cmd === 'git rev-parse --git-common-dir') {
+						return '/fake/path/.git\n';
+					}
+					if (cmd.includes('rev-parse --verify')) {
+						throw new Error('Branch not found');
+					}
+					if (cmd.includes('git worktree add')) {
+						const error: MockGitError = new Error('add failed');
+						error.status = 1;
+						error.stderr = 'add failed';
+						throw error;
+					}
+				}
+				return '';
+			});
+
+			const onCoreDone = vi.fn();
+			const result = await Effect.runPromise(
+				Effect.either(
+					service.createWorktreeEffect(
+						'/path/to/worktree',
+						'new-feature',
+						'main',
+						false,
+						false,
+						false,
+						onCoreDone,
+					),
+				),
+			);
+
+			expect(result._tag).toBe('Left');
+			expect(onCoreDone).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('runPostCreationHookEffect', () => {
+		it('runs the configured post_creation hook', async () => {
+			const {executeWorktreePostCreationHook} =
+				await import('../utils/hookExecutor.js');
+			const mockedPostHook = vi.mocked(executeWorktreePostCreationHook);
+			mockedPostHook.mockReturnValue(Effect.void);
+			mockedGetWorktreeHooks.mockReturnValue({
+				post_creation: {command: 'echo post', enabled: true},
+			});
+
+			await Effect.runPromise(
+				service.runPostCreationHookEffect(
+					{
+						path: '/fake/path/feature',
+						branch: 'feature',
+						isMainWorktree: false,
+						hasSession: false,
+					},
+					'main',
+				),
+			);
+
 			expect(mockedPostHook).toHaveBeenCalledTimes(1);
+		});
+
+		it('is a no-op when skipHooks=true', async () => {
+			const {executeWorktreePostCreationHook} =
+				await import('../utils/hookExecutor.js');
+			const mockedPostHook = vi.mocked(executeWorktreePostCreationHook);
+			mockedGetWorktreeHooks.mockReturnValue({
+				post_creation: {command: 'echo post', enabled: true},
+			});
+
+			await Effect.runPromise(
+				service.runPostCreationHookEffect(
+					{
+						path: '/fake/path/feature',
+						branch: 'feature',
+						isMainWorktree: false,
+						hasSession: false,
+					},
+					'main',
+					true,
+				),
+			);
+
+			expect(mockedPostHook).not.toHaveBeenCalled();
+		});
+
+		it('is a no-op when no post_creation hook is configured', async () => {
+			const {executeWorktreePostCreationHook} =
+				await import('../utils/hookExecutor.js');
+			const mockedPostHook = vi.mocked(executeWorktreePostCreationHook);
+			mockedGetWorktreeHooks.mockReturnValue({});
+
+			await Effect.runPromise(
+				service.runPostCreationHookEffect(
+					{
+						path: '/fake/path/feature',
+						branch: 'feature',
+						isMainWorktree: false,
+						hasSession: false,
+					},
+					'main',
+				),
+			);
+
+			expect(mockedPostHook).not.toHaveBeenCalled();
+		});
+
+		it('propagates hook ProcessError', async () => {
+			const {executeWorktreePostCreationHook} =
+				await import('../utils/hookExecutor.js');
+			const mockedPostHook = vi.mocked(executeWorktreePostCreationHook);
+			const hookError = new ProcessError({
+				command: 'echo post',
+				exitCode: 1,
+				message: 'failed',
+			});
+			mockedPostHook.mockReturnValue(Effect.fail(hookError));
+			mockedGetWorktreeHooks.mockReturnValue({
+				post_creation: {command: 'echo post', enabled: true},
+			});
+
+			const result = await Effect.runPromise(
+				Effect.either(
+					service.runPostCreationHookEffect(
+						{
+							path: '/fake/path/feature',
+							branch: 'feature',
+							isMainWorktree: false,
+							hasSession: false,
+						},
+						'main',
+					),
+				),
+			);
+
+			expect(result._tag).toBe('Left');
+			if (result._tag === 'Left') {
+				expect(result.left).toBe(hookError);
+			}
 		});
 	});
 
@@ -1224,7 +1395,7 @@ branch refs/heads/feature
 			);
 		});
 
-		it('should call post_deletion hook after removing worktree and branch', async () => {
+		it('should NOT call post_deletion hook from deleteWorktreeEffect (now phase 2)', async () => {
 			mockedExecSync.mockImplementation((cmd, _options) => {
 				if (typeof cmd === 'string') {
 					if (cmd === 'git rev-parse --git-common-dir') {
@@ -1257,18 +1428,50 @@ branch refs/heads/feature
 				},
 			});
 
-			mockedPostDeletionHook.mockReturnValue(Effect.void);
-
 			const effect = service.deleteWorktreeEffect('/fake/path/feature');
-			await Effect.runPromise(effect);
+			const result = await Effect.runPromise(effect);
 
-			expect(mockedPostDeletionHook).toHaveBeenCalledWith(
-				'echo "post-deletion"',
-				'/fake/path/feature',
-				'feature',
-				'/fake/path',
-				true,
+			// post_deletion is phase 2 — runs separately via runPostDeletionHookEffect.
+			expect(mockedPostDeletionHook).not.toHaveBeenCalled();
+			expect(result).toEqual({
+				worktreePath: '/fake/path/feature',
+				branch: 'feature',
+				deleteBranch: true,
+			});
+		});
+
+		it('should fire onCoreDone callback after git worktree remove succeeds', async () => {
+			mockedExecSync.mockImplementation((cmd, _options) => {
+				if (typeof cmd === 'string') {
+					if (cmd === 'git rev-parse --git-common-dir') {
+						return '/fake/path/.git\n';
+					}
+					if (cmd === 'git worktree list --porcelain') {
+						return `worktree /fake/path
+HEAD abcd1234
+branch refs/heads/main
+
+worktree /fake/path/feature
+HEAD efgh5678
+branch refs/heads/feature
+`;
+					}
+					if (cmd.includes('git worktree remove')) {
+						return '';
+					}
+					if (cmd.includes('git branch -D')) {
+						return '';
+					}
+				}
+				throw new Error('Command not mocked: ' + cmd);
+			});
+
+			const onCoreDone = vi.fn();
+			await Effect.runPromise(
+				service.deleteWorktreeEffect('/fake/path/feature', {onCoreDone}),
 			);
+
+			expect(onCoreDone).toHaveBeenCalledTimes(1);
 		});
 
 		it('should abort deletion when pre_deletion hook fails', async () => {
@@ -1421,13 +1624,8 @@ branch refs/heads/feature
 				'/fake/path',
 				false,
 			);
-			expect(mockedPostDeletionHook).toHaveBeenCalledWith(
-				'echo "post"',
-				'/fake/path/feature',
-				'feature',
-				'/fake/path',
-				false,
-			);
+			// post_deletion is phase 2 — not called from deleteWorktreeEffect.
+			expect(mockedPostDeletionHook).not.toHaveBeenCalled();
 		});
 
 		it('should strip refs/heads/ prefix from branch name in hooks', async () => {
@@ -1518,7 +1716,7 @@ branch refs/heads/feature
 			expect(mockedPostDeletionHook).not.toHaveBeenCalled();
 		});
 
-		it('should run pre_deletion and post_deletion hooks when skipHooks=false', async () => {
+		it('should run pre_deletion hook when skipHooks=false (post_deletion is phase 2)', async () => {
 			mockedExecSync.mockImplementation((cmd, _options) => {
 				if (typeof cmd === 'string') {
 					if (cmd === 'git rev-parse --git-common-dir') {
@@ -1558,7 +1756,93 @@ branch refs/heads/feature
 			await Effect.runPromise(effect);
 
 			expect(mockedPreDeletionHook).toHaveBeenCalledTimes(1);
-			expect(mockedPostDeletionHook).toHaveBeenCalledTimes(1);
+			// post_deletion is now phase 2 — runs separately via runPostDeletionHookEffect.
+			expect(mockedPostDeletionHook).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('runPostDeletionHookEffect', () => {
+		it('runs the configured post_deletion hook', async () => {
+			mockedPostDeletionHook.mockReturnValue(Effect.void);
+			mockedGetWorktreeHooks.mockReturnValue({
+				post_deletion: {command: 'echo post', enabled: true},
+			});
+
+			await Effect.runPromise(
+				service.runPostDeletionHookEffect({
+					worktreePath: '/fake/path/feature',
+					branch: 'feature',
+					deleteBranch: true,
+				}),
+			);
+
+			expect(mockedPostDeletionHook).toHaveBeenCalledWith(
+				'echo post',
+				'/fake/path/feature',
+				'feature',
+				'/fake/path',
+				true,
+			);
+		});
+
+		it('is a no-op when skipHooks=true', async () => {
+			mockedGetWorktreeHooks.mockReturnValue({
+				post_deletion: {command: 'echo post', enabled: true},
+			});
+
+			await Effect.runPromise(
+				service.runPostDeletionHookEffect(
+					{
+						worktreePath: '/fake/path/feature',
+						branch: 'feature',
+						deleteBranch: true,
+					},
+					true,
+				),
+			);
+
+			expect(mockedPostDeletionHook).not.toHaveBeenCalled();
+		});
+
+		it('is a no-op when no post_deletion hook is configured', async () => {
+			mockedGetWorktreeHooks.mockReturnValue({});
+
+			await Effect.runPromise(
+				service.runPostDeletionHookEffect({
+					worktreePath: '/fake/path/feature',
+					branch: 'feature',
+					deleteBranch: false,
+				}),
+			);
+
+			expect(mockedPostDeletionHook).not.toHaveBeenCalled();
+		});
+
+		it('propagates hook ProcessError', async () => {
+			const hookError = new ProcessError({
+				command: 'echo post',
+				exitCode: 1,
+				message: 'failed',
+			});
+			mockedPostDeletionHook.mockReturnValue(Effect.fail(hookError));
+			mockedGetWorktreeHooks.mockReturnValue({
+				post_deletion: {command: 'echo post', enabled: true},
+			});
+
+			const result = await Effect.runPromise(
+				Effect.either(
+					service.runPostDeletionHookEffect({
+						worktreePath: '/fake/path/feature',
+						branch: 'feature',
+						deleteBranch: true,
+					}),
+				),
+			);
+
+			expect(result._tag).toBe('Left');
+			if (result._tag === 'Left') {
+				expect(result.left).toBe(hookError);
+			}
 		});
 	});
 

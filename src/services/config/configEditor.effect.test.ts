@@ -55,6 +55,7 @@ describe('ConfigEditor (global scope) - Effect-based operations', () => {
 			shortcuts: {
 				returnToMenu: {ctrl: true, key: 'e'},
 				cancel: {key: 'escape'},
+				detach: {ctrl: true, key: 'e'},
 			},
 		};
 
@@ -167,6 +168,7 @@ describe('ConfigEditor (global scope) - Effect-based operations', () => {
 				shortcuts: {
 					returnToMenu: {ctrl: true, key: 'z'},
 					cancel: {key: 'escape'},
+					detach: {ctrl: true, key: 'e'},
 				},
 			};
 
@@ -189,6 +191,7 @@ describe('ConfigEditor (global scope) - Effect-based operations', () => {
 				shortcuts: {
 					returnToMenu: {ctrl: true, key: 'z'},
 					cancel: {key: 'escape'},
+					detach: {ctrl: true, key: 'e'},
 				},
 			};
 
@@ -215,6 +218,7 @@ describe('ConfigEditor (global scope) - Effect-based operations', () => {
 				shortcuts: {
 					returnToMenu: {ctrl: true, key: 'e'},
 					cancel: {key: 'escape'},
+					detach: {ctrl: true, key: 'e'},
 				},
 			};
 
@@ -319,6 +323,7 @@ describe('ConfigEditor (global scope) - Effect-based operations', () => {
 			const newShortcuts = {
 				returnToMenu: {ctrl: true, key: 'z'},
 				cancel: {key: 'escape'},
+				detach: {ctrl: true, key: 'e'},
 			};
 
 			await Effect.runPromise(
@@ -336,6 +341,7 @@ describe('ConfigEditor (global scope) - Effect-based operations', () => {
 			const newShortcuts = {
 				returnToMenu: {ctrl: true, key: 'z'},
 				cancel: {key: 'escape'},
+				detach: {ctrl: true, key: 'e'},
 			};
 
 			const result = await Effect.runPromise(

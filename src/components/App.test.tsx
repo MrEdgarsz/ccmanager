@@ -21,6 +21,7 @@ import type {
 } from '../types/index.js';
 import {ENV_VARS} from '../constants/env.js';
 import {ProcessError} from '../types/errors.js';
+import {worktreeHookTracker} from '../services/worktreeHookTracker.js';
 
 type AppComponent = typeof import('./App.js').default;
 
@@ -73,8 +74,16 @@ type CreateWorktreeEffect = (
 
 type DeleteWorktreeEffect = (
 	worktreePath: string,
-	options: {deleteBranch: boolean; skipHooks?: boolean},
-) => EffectType.Effect<void, unknown, never>;
+	options: {
+		deleteBranch: boolean;
+		skipHooks?: boolean;
+		onCoreDone?: () => void;
+	},
+) => EffectType.Effect<
+	{worktreePath: string; branch: string; deleteBranch: boolean},
+	unknown,
+	never
+>;
 
 let App: AppComponent;
 
@@ -85,6 +94,12 @@ let sessionProps: SessionMockProps | undefined;
 
 const createWorktreeEffectMock = vi.fn<CreateWorktreeEffect>();
 const deleteWorktreeEffectMock = vi.fn<DeleteWorktreeEffect>();
+const runPostCreationHookEffectMock = vi.fn<
+	(...args: unknown[]) => EffectType.Effect<void, unknown, never>
+>(() => Effect.void);
+const runPostDeletionHookEffectMock = vi.fn<
+	(...args: unknown[]) => EffectType.Effect<void, unknown, never>
+>(() => Effect.void);
 
 const mockSession = {
 	id: 'session-1',
@@ -116,6 +131,11 @@ const getManagerForProjectMock = vi.fn((_: string | undefined) => {
 
 const configReaderMock = {
 	getSelectPresetOnStart: vi.fn(() => false),
+	getShortcuts: vi.fn(() => ({
+		returnToMenu: {ctrl: true, key: 'e'},
+		cancel: {key: 'escape'},
+		detach: {ctrl: true, key: 'e'},
+	})),
 };
 
 const projectManagerMock = {
@@ -180,6 +200,10 @@ vi.mock('../services/worktreeService.js', () => ({
 				createWorktreeEffectMock(...args),
 			deleteWorktreeEffect: (...args: Parameters<DeleteWorktreeEffect>) =>
 				deleteWorktreeEffectMock(...args),
+			runPostCreationHookEffect: (...args: unknown[]) =>
+				runPostCreationHookEffectMock(...args),
+			runPostDeletionHookEffect: (...args: unknown[]) =>
+				runPostDeletionHookEffectMock(...args),
 			getAllBranchesEffect: () => Effect.succeed([] as string[]),
 		};
 	}),
@@ -258,8 +282,13 @@ beforeEach(() => {
 	newWorktreeProps = undefined;
 	deleteWorktreeProps = undefined;
 	sessionProps = undefined;
+	worktreeHookTracker.removeAllListeners();
 	createWorktreeEffectMock.mockReset();
 	deleteWorktreeEffectMock.mockReset();
+	runPostCreationHookEffectMock.mockReset();
+	runPostCreationHookEffectMock.mockImplementation(() => Effect.void);
+	runPostDeletionHookEffectMock.mockReset();
+	runPostDeletionHookEffectMock.mockImplementation(() => Effect.void);
 	createWorktreeEffectMock.mockImplementation((path, branch) =>
 		Effect.succeed({
 			worktree: {
@@ -270,7 +299,13 @@ beforeEach(() => {
 			} as Worktree,
 		}),
 	);
-	deleteWorktreeEffectMock.mockImplementation(() => Effect.succeed(undefined));
+	deleteWorktreeEffectMock.mockImplementation(worktreePath =>
+		Effect.succeed({
+			worktreePath,
+			branch: 'feature',
+			deleteBranch: true,
+		}),
+	);
 	sessionManagers.length = 0;
 	getManagerForProjectMock.mockClear();
 	configReaderMock.getSelectPresetOnStart.mockReset();
@@ -417,21 +452,15 @@ describe('App component loading state machine', () => {
 		unmount();
 	});
 
-	it('shows a hook error screen before returning to menu when post-creation hook fails after manual worktree creation', async () => {
-		createWorktreeEffectMock.mockImplementation((path, branch) =>
-			Effect.succeed({
-				worktree: {
-					path,
-					branch,
-					isMainWorktree: false,
-					hasSession: false,
-				} as Worktree,
-				postCreationHookError: new ProcessError({
+	it('surfaces a background post-creation hook failure on the menu via the tracker', async () => {
+		runPostCreationHookEffectMock.mockImplementation(() =>
+			Effect.fail(
+				new ProcessError({
 					command: 'exit 1',
 					exitCode: 1,
 					message: 'Hook exited with code 1',
 				}),
-			}),
+			),
 		);
 
 		const {lastFrame, stdin, unmount} = render(<App version="test" />);
@@ -452,8 +481,11 @@ describe('App component loading state machine', () => {
 			}),
 		);
 
+		// Phase 1 succeeds, App returns to menu, then the tracker surfaces
+		// the backgrounded hook failure on the next render of the menu view.
 		await waitForCondition(
 			() => lastFrame()?.includes('Worktree hook error') ?? false,
+			500,
 		);
 
 		expect(lastFrame()).toContain('Post-creation hook failed');
@@ -511,21 +543,15 @@ describe('App component loading state machine', () => {
 		unmount();
 	});
 
-	it('ignores immediate input on the hook error screen so the error remains visible', async () => {
-		createWorktreeEffectMock.mockImplementation((path, branch) =>
-			Effect.succeed({
-				worktree: {
-					path,
-					branch,
-					isMainWorktree: false,
-					hasSession: false,
-				} as Worktree,
-				postCreationHookError: new ProcessError({
+	it('ignores immediate input on the background-hook-error screen so the error remains visible', async () => {
+		runPostCreationHookEffectMock.mockImplementation(() =>
+			Effect.fail(
+				new ProcessError({
 					command: 'exit 1',
 					exitCode: 1,
 					message: 'Hook exited with code 1',
 				}),
-			}),
+			),
 		);
 
 		const {lastFrame, stdin, unmount} = render(<App version="test" />);
@@ -548,6 +574,7 @@ describe('App component loading state machine', () => {
 
 		await waitForCondition(
 			() => lastFrame()?.includes('Worktree hook error') ?? false,
+			500,
 		);
 
 		stdin.write('x');
@@ -559,55 +586,6 @@ describe('App component loading state machine', () => {
 		await flush(120);
 		stdin.write('x');
 		await waitForCondition(() => lastFrame()?.includes('Menu View') ?? false);
-
-		unmount();
-	});
-
-	it('does not auto-start a prompt-first session when post-creation hook fails', async () => {
-		createWorktreeEffectMock.mockImplementation((path, branch) =>
-			Effect.succeed({
-				worktree: {
-					path,
-					branch,
-					isMainWorktree: false,
-					hasSession: false,
-				} as Worktree,
-				postCreationHookError: new ProcessError({
-					command: 'exit 1',
-					exitCode: 1,
-					message: 'Hook exited with code 1',
-				}),
-			}),
-		);
-
-		const {lastFrame, unmount} = render(<App version="test" />);
-		await waitForCondition(() => Boolean(menuProps));
-		const sessionManager = sessionManagers[0]!;
-
-		await Promise.resolve(menuProps!.onMenuAction({type: 'newWorktree'}));
-		await waitForCondition(() => Boolean(newWorktreeProps));
-
-		await Promise.resolve(
-			newWorktreeProps!.onComplete({
-				creationMode: 'prompt',
-				path: '/tmp/project',
-				projectPath: '/tmp/project',
-				autoDirectoryPattern: '../{branch}',
-				baseBranch: 'main',
-				presetId: 'claude',
-				initialPrompt: 'trim worktree name output',
-				copySessionData: false,
-				copyClaudeDirectory: false,
-				skipHooks: false,
-			}),
-		);
-
-		await waitForCondition(
-			() => lastFrame()?.includes('Worktree hook error') ?? false,
-		);
-
-		expect(sessionManager.createSessionWithPresetEffect).not.toHaveBeenCalled();
-		expect(lastFrame()).toContain('Post-creation hook failed');
 
 		unmount();
 	});
@@ -661,12 +639,22 @@ describe('App component loading state machine', () => {
 	});
 
 	it('displays branch deletion message while deleting worktrees', async () => {
-		let resolveDelete: (() => void) | undefined;
+		let resolveDelete:
+			| ((value: {
+					worktreePath: string;
+					branch: string;
+					deleteBranch: boolean;
+			  }) => void)
+			| undefined;
 
 		deleteWorktreeEffectMock.mockImplementation(() =>
 			Effect.tryPromise({
 				try: () =>
-					new Promise<void>(resolve => {
+					new Promise<{
+						worktreePath: string;
+						branch: string;
+						deleteBranch: boolean;
+					}>(resolve => {
 						resolveDelete = resolve;
 					}),
 				catch: (error: unknown) => error as never,
@@ -690,7 +678,11 @@ describe('App component loading state machine', () => {
 
 		expect(lastFrame()).toContain('Deleting worktrees and branches...');
 
-		resolveDelete?.();
+		resolveDelete?.({
+			worktreePath: '/tmp/test',
+			branch: 'feature',
+			deleteBranch: true,
+		});
 		await deletePromise;
 		await selectPromise;
 		await waitForCondition(() => lastFrame()?.includes('Menu View') ?? false);
@@ -727,7 +719,135 @@ describe('App component loading state machine', () => {
 			false,
 			false,
 			true,
+			expect.any(Function),
 		);
+
+		unmount();
+	});
+
+	it('shows the detach hint and returns to menu on Ctrl+E once core git op is done', async () => {
+		let resolveWorktree: (() => void) | undefined;
+		let triggerCoreDone: (() => void) | undefined;
+
+		createWorktreeEffectMock.mockImplementation(
+			(
+				path: string,
+				branch: string,
+				_baseBranch: string,
+				_copy: boolean,
+				_claude: boolean,
+				_skip?: boolean,
+				onCoreDone?: () => void,
+			) =>
+				Effect.tryPromise({
+					try: () =>
+						new Promise<CreateWorktreeResult>(resolve => {
+							triggerCoreDone = () => onCoreDone?.();
+							resolveWorktree = () =>
+								resolve({
+									worktree: {
+										path,
+										branch,
+										isMainWorktree: false,
+										hasSession: false,
+									} as Worktree,
+								});
+						}),
+					catch: (error: unknown) => error as never,
+				}),
+		);
+
+		const {lastFrame, stdin, unmount} = render(<App version="test" />);
+		await waitForCondition(() => Boolean(menuProps));
+
+		await Promise.resolve(menuProps!.onMenuAction({type: 'newWorktree'}));
+		await waitForCondition(() => Boolean(newWorktreeProps));
+
+		const completePromise = Promise.resolve(
+			newWorktreeProps!.onComplete({
+				creationMode: 'manual',
+				path: '/tmp/test',
+				branch: 'feature',
+				baseBranch: 'main',
+				copySessionData: false,
+				copyClaudeDirectory: false,
+				skipHooks: false,
+			}),
+		);
+
+		await waitForCondition(
+			() => lastFrame()?.includes('Creating worktree') ?? false,
+		);
+		// Before core-done, the hint must NOT be visible.
+		expect(lastFrame()).not.toContain('to detach');
+
+		triggerCoreDone?.();
+		await waitForCondition(() => lastFrame()?.includes('to detach') ?? false);
+		expect(lastFrame()).toContain('worktree ready, hook running in background');
+
+		// Press Ctrl+E (raw control code) to detach.
+		stdin.write('');
+		await waitForCondition(() => lastFrame()?.includes('Menu View') ?? false);
+		expect(lastFrame()).toContain('Menu View');
+
+		// The Effect is still pending — resolve it so the test cleans up cleanly.
+		resolveWorktree?.();
+		await completePromise;
+
+		unmount();
+	});
+
+	it('ignores Ctrl+E during creation before the core git op finishes', async () => {
+		let resolveWorktree: (() => void) | undefined;
+
+		createWorktreeEffectMock.mockImplementation((path, branch) =>
+			Effect.tryPromise({
+				try: () =>
+					new Promise<CreateWorktreeResult>(resolve => {
+						resolveWorktree = () =>
+							resolve({
+								worktree: {
+									path,
+									branch,
+									isMainWorktree: false,
+									hasSession: false,
+								} as Worktree,
+							});
+					}),
+				catch: (error: unknown) => error as never,
+			}),
+		);
+
+		const {lastFrame, stdin, unmount} = render(<App version="test" />);
+		await waitForCondition(() => Boolean(menuProps));
+
+		await Promise.resolve(menuProps!.onMenuAction({type: 'newWorktree'}));
+		await waitForCondition(() => Boolean(newWorktreeProps));
+
+		const completePromise = Promise.resolve(
+			newWorktreeProps!.onComplete({
+				creationMode: 'manual',
+				path: '/tmp/test',
+				branch: 'feature',
+				baseBranch: 'main',
+				copySessionData: false,
+				copyClaudeDirectory: false,
+				skipHooks: false,
+			}),
+		);
+
+		await waitForCondition(
+			() => lastFrame()?.includes('Creating worktree') ?? false,
+		);
+
+		// onCoreDone has NOT been called — Ctrl+E should be ignored.
+		stdin.write('');
+		await flush(40);
+		expect(lastFrame()).toContain('Creating worktree');
+		expect(lastFrame()).not.toContain('Menu View');
+
+		resolveWorktree?.();
+		await completePromise;
 
 		unmount();
 	});
@@ -747,6 +867,7 @@ describe('App component loading state machine', () => {
 		expect(deleteWorktreeEffectMock).toHaveBeenCalledWith('/tmp/test', {
 			deleteBranch: true,
 			skipHooks: true,
+			onCoreDone: expect.any(Function),
 		});
 
 		unmount();

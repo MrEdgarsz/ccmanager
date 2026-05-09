@@ -18,6 +18,11 @@ import {SessionManager} from '../services/sessionManager.js';
 import {globalSessionOrchestrator} from '../services/globalSessionOrchestrator.js';
 import {WorktreeService} from '../services/worktreeService.js';
 import {
+	worktreeHookTracker,
+	type WorktreeHookFailure,
+} from '../services/worktreeHookTracker.js';
+import {shortcutManager} from '../services/shortcutManager.js';
+import {
 	worktreeNameGenerator,
 	generateFallbackBranchName,
 } from '../services/worktreeNameGenerator.js';
@@ -31,7 +36,7 @@ import {
 	AmbiguousBranchError,
 	RemoteBranchMatch,
 } from '../types/index.js';
-import {type AppError, type ProcessError} from '../types/errors.js';
+import {type AppError} from '../types/errors.js';
 import {configReader} from '../services/config/configReader.js';
 import {ConfigScope} from '../types/index.js';
 import {ENV_VARS} from '../constants/env.js';
@@ -132,6 +137,91 @@ const App: React.FC<AppProps> = ({
 	const [devcontainerLogs, setDevcontainerLogs] = useState<string[]>([]);
 	const [canReturnFromHookError, setCanReturnFromHookError] = useState(false);
 
+	// Milestone tracking for in-progress create/delete. 'pre' until the core
+	// git operation succeeds; 'core-done' enables Ctrl+E detach; 'finished'
+	// once phase 1 of the Effect resolves (or fails).
+	type WorktreeOpMilestone = 'pre' | 'core-done' | 'finished';
+	const [creationMilestone, setCreationMilestone] =
+		useState<WorktreeOpMilestone>('finished');
+	const [deletionMilestone, setDeletionMilestone] =
+		useState<WorktreeOpMilestone>('finished');
+
+	// Queue of background hook failures waiting to be surfaced. Drained when
+	// the user lands on a view that can host the hook-error screen.
+	const [pendingHookFailures, setPendingHookFailures] = useState<
+		WorktreeHookFailure[]
+	>([]);
+
+	// Subscribe to background hook failures so the user is told the next time
+	// they're on a safe view (menu/dashboard). Other views (session, etc.)
+	// must not be interrupted.
+	useEffect(() => {
+		const onFailure = (failure: WorktreeHookFailure) => {
+			setPendingHookFailures(prev => [...prev, failure]);
+		};
+		worktreeHookTracker.on('failure', onFailure);
+		return () => {
+			worktreeHookTracker.off('failure', onFailure);
+		};
+	}, []);
+
+	const formatBackgroundHookFailure = (
+		failure: WorktreeHookFailure,
+	): string => {
+		const label =
+			failure.kind === 'post_creation'
+				? 'Post-creation hook failed'
+				: 'Post-deletion hook failed';
+		return `${label} for ${failure.worktreePath} (${failure.branch}): ${failure.error.message}`;
+	};
+
+	useEffect(() => {
+		if (pendingHookFailures.length === 0) return;
+		if (view !== 'menu' && view !== 'project-list') return;
+		const [next, ...rest] = pendingHookFailures;
+		if (!next) return;
+		setPendingHookFailures(rest);
+		setWorktreeHookError(formatBackgroundHookFailure(next));
+		setError(null);
+		setView('worktree-hook-error');
+	}, [pendingHookFailures, view]);
+
+	const scheduleBackgroundPostCreation = (
+		worktree: Worktree,
+		baseBranch: string,
+		skipHooks: boolean,
+	) => {
+		if (skipHooks) return;
+		const branchName = worktree.branch
+			? worktree.branch.replace('refs/heads/', '')
+			: '';
+		worktreeHookTracker.track('post_creation', worktree.path, branchName, () =>
+			Effect.runPromise(
+				worktreeService.runPostCreationHookEffect(
+					worktree,
+					baseBranch,
+					skipHooks,
+				),
+			),
+		);
+	};
+
+	const scheduleBackgroundPostDeletion = (
+		result: {worktreePath: string; branch: string; deleteBranch: boolean},
+		skipHooks: boolean,
+	) => {
+		if (skipHooks) return;
+		worktreeHookTracker.track(
+			'post_deletion',
+			result.worktreePath,
+			result.branch,
+			() =>
+				Effect.runPromise(
+					worktreeService.runPostDeletionHookEffect(result, skipHooks),
+				),
+		);
+	};
+
 	useEffect(() => {
 		if (view !== 'worktree-hook-error') {
 			setCanReturnFromHookError(false);
@@ -159,6 +249,30 @@ const App: React.FC<AppProps> = ({
 		{isActive: view === 'worktree-hook-error'},
 	);
 
+	// Ctrl+E detach: while a worktree create/delete is in progress and the
+	// core git operation has finished, return the user to the menu. The
+	// remaining tail of phase 1 (.claude copy etc.) keeps running in the
+	// background and the post hook is already tracked for failure surfacing.
+	useInput(
+		(input, key) => {
+			if (!shortcutManager.matchesShortcut('detach', input, key)) {
+				return;
+			}
+			if (view === 'creating-worktree' && creationMilestone === 'core-done') {
+				handleReturnToMenu();
+				return;
+			}
+			if (view === 'deleting-worktree' && deletionMilestone === 'core-done') {
+				handleReturnToMenu();
+			}
+		},
+		{
+			isActive:
+				(view === 'creating-worktree' && creationMilestone === 'core-done') ||
+				(view === 'deleting-worktree' && deletionMilestone === 'core-done'),
+		},
+	);
+
 	// Helper function to format error messages based on error type using _tag discrimination
 	const formatErrorMessage = (error: AppError): string => {
 		switch (error._tag) {
@@ -174,9 +288,6 @@ const App: React.FC<AppProps> = ({
 				return `Validation failed for ${error.field}: ${error.constraint}`;
 		}
 	};
-
-	const formatPostCreationHookWarning = (error: ProcessError): string =>
-		`Post-creation hook failed: ${error.message}`;
 
 	const formatPreCreationHookError = (error: AppError): string =>
 		error._tag === 'ProcessError'
@@ -414,7 +525,7 @@ const App: React.FC<AppProps> = ({
 
 	// Helper function to handle worktree creation results
 	const handleWorktreeCreationResult = (
-		result: {success: boolean; error?: string; warning?: string},
+		result: {success: boolean; error?: string},
 		creationData: {
 			path: string;
 			branch: string;
@@ -427,13 +538,6 @@ const App: React.FC<AppProps> = ({
 		},
 	) => {
 		if (result.success) {
-			if (result.warning) {
-				setError(null);
-				setWorktreeHookError(result.warning);
-				setView('worktree-hook-error');
-				return;
-			}
-
 			if (creationData.presetId && creationData.initialPrompt) {
 				setPendingMenuSessionLaunch({
 					worktree: {
@@ -630,6 +734,7 @@ const App: React.FC<AppProps> = ({
 			isPromptFlow: request.creationMode === 'prompt',
 			stage: 'creating',
 		});
+		setCreationMilestone('pre');
 		setView('creating-worktree');
 
 		// Create the worktree using Effect
@@ -642,9 +747,11 @@ const App: React.FC<AppProps> = ({
 					request.copySessionData,
 					request.copyClaudeDirectory,
 					request.skipHooks,
+					() => setCreationMilestone('core-done'),
 				),
 			),
 		);
+		setCreationMilestone('finished');
 
 		// Transform Effect result to legacy format for handleWorktreeCreationResult
 		if (result._tag === 'Left') {
@@ -675,15 +782,17 @@ const App: React.FC<AppProps> = ({
 				},
 			);
 		} else {
-			// Success case
-			const {worktree: createdWorktree, postCreationHookError} = result.right;
+			// Success case — phase 2 (post_creation hook) is run in the
+			// background via the tracker so the UI returns to the menu
+			// immediately. Failures surface later via the tracker subscription.
+			const {worktree: createdWorktree} = result.right;
+			scheduleBackgroundPostCreation(
+				createdWorktree,
+				request.baseBranch,
+				request.skipHooks,
+			);
 			handleWorktreeCreationResult(
-				{
-					success: true,
-					warning: postCreationHookError
-						? formatPostCreationHookWarning(postCreationHookError)
-						: undefined,
-				},
+				{success: true},
 				{
 					path: createdWorktree.path,
 					branch: createdWorktree.branch || branch,
@@ -722,6 +831,7 @@ const App: React.FC<AppProps> = ({
 			),
 			stage: 'creating',
 		});
+		setCreationMilestone('pre');
 		setView('creating-worktree');
 		setError(null);
 
@@ -734,9 +844,11 @@ const App: React.FC<AppProps> = ({
 					creationData.copySessionData,
 					creationData.copyClaudeDirectory,
 					creationData.skipHooks,
+					() => setCreationMilestone('core-done'),
 				),
 			),
 		);
+		setCreationMilestone('finished');
 
 		if (result._tag === 'Left') {
 			// Handle error using pattern matching on _tag
@@ -751,14 +863,14 @@ const App: React.FC<AppProps> = ({
 			setError(errorMessage);
 			setView('new-worktree');
 		} else {
-			const {worktree: createdWorktree, postCreationHookError} = result.right;
+			const {worktree: createdWorktree} = result.right;
+			scheduleBackgroundPostCreation(
+				createdWorktree,
+				selectedRemoteRef,
+				creationData.skipHooks,
+			);
 			handleWorktreeCreationResult(
-				{
-					success: true,
-					warning: postCreationHookError
-						? formatPostCreationHookWarning(postCreationHookError)
-						: undefined,
-				},
+				{success: true},
 				{
 					path: createdWorktree.path,
 					branch: createdWorktree.branch || creationData.branch,
@@ -786,6 +898,7 @@ const App: React.FC<AppProps> = ({
 	) => {
 		// Set loading context before showing loading view
 		setLoadingContext({deleteBranch});
+		setDeletionMilestone('pre');
 		setView('deleting-worktree');
 		setError(null);
 
@@ -809,6 +922,7 @@ const App: React.FC<AppProps> = ({
 					worktreeService.deleteWorktreeEffect(path, {
 						deleteBranch,
 						skipHooks,
+						onCoreDone: () => setDeletionMilestone('core-done'),
 					}),
 				),
 			);
@@ -820,7 +934,12 @@ const App: React.FC<AppProps> = ({
 				setError(errorMessage);
 				break;
 			}
+
+			// Phase 1 succeeded — schedule background post_deletion hook.
+			scheduleBackgroundPostDeletion(result.right, skipHooks);
 		}
+
+		setDeletionMilestone('finished');
 
 		if (!hasError) {
 			// Success - return to menu
@@ -963,6 +1082,14 @@ const App: React.FC<AppProps> = ({
 		return (
 			<Box flexDirection="column">
 				<LoadingSpinner message={message} color="cyan" />
+				{creationMilestone === 'core-done' && (
+					<Box marginTop={1}>
+						<Text dimColor>
+							Press {shortcutManager.getShortcutDisplay('detach')} to detach
+							(worktree ready, hook running in background)
+						</Text>
+					</Box>
+				)}
 			</Box>
 		);
 	}
@@ -1007,6 +1134,14 @@ const App: React.FC<AppProps> = ({
 		return (
 			<Box flexDirection="column">
 				<LoadingSpinner message={message} color="cyan" />
+				{deletionMilestone === 'core-done' && (
+					<Box marginTop={1}>
+						<Text dimColor>
+							Press {shortcutManager.getShortcutDisplay('detach')} to detach
+							(worktree removed, hook running in background)
+						</Text>
+					</Box>
+				)}
 			</Box>
 		);
 	}

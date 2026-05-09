@@ -29,6 +29,7 @@ describe('ConfigReader in multi-project mode', () => {
 		shortcuts: {
 			returnToMenu: {ctrl: true, key: 'g'},
 			cancel: {key: 'escape'},
+			detach: {ctrl: true, key: 'e'},
 		},
 		commandPresets: {
 			presets: [{id: 'global-1', name: 'Global Preset', command: 'claude'}],
@@ -50,6 +51,7 @@ describe('ConfigReader in multi-project mode', () => {
 		shortcuts: {
 			returnToMenu: {ctrl: true, key: 'p'},
 			cancel: {key: 'q'},
+			detach: {ctrl: true, key: 'e'},
 		},
 		commandPresets: {
 			presets: [

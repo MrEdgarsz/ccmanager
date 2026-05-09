@@ -264,7 +264,7 @@ export function executeWorktreePostDeletionHook(
 	branch: string,
 	gitRoot: string,
 	deleteBranch: boolean,
-): Effect.Effect<void, never> {
+): Effect.Effect<void, ProcessError> {
 	const environment: HookEnvironment = {
 		CCMANAGER_WORKTREE_PATH: worktreePath,
 		CCMANAGER_WORKTREE_BRANCH: branch,
@@ -272,11 +272,7 @@ export function executeWorktreePostDeletionHook(
 		CCMANAGER_DELETE_BRANCH: deleteBranch ? 'true' : 'false',
 	};
 
-	return Effect.catchAll(executeHook(command, gitRoot, environment), error => {
-		// Log error but don't throw - hooks should not break the main flow
-		console.error(`Failed to execute post-deletion hook: ${error.message}`);
-		return Effect.void;
-	});
+	return executeHook(command, gitRoot, environment);
 }
 
 /**

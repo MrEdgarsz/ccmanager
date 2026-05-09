@@ -5,6 +5,7 @@ import {Effect, Either} from 'effect';
 import {
 	Worktree,
 	CreateWorktreeResult,
+	DeleteWorktreeResult,
 	AmbiguousBranchError,
 	RemoteBranchMatch,
 	MergeConfig,
@@ -896,6 +897,7 @@ export class WorktreeService {
 		copySessionData = false,
 		copyClaudeDirectory = false,
 		skipHooks = false,
+		onCoreDone?: () => void,
 	): Effect.Effect<
 		CreateWorktreeResult,
 		GitError | FileSystemError | ProcessError,
@@ -1013,6 +1015,22 @@ export class WorktreeService {
 				},
 			});
 
+			// Notify caller that the core git operation is complete. From this
+			// point on the worktree exists on disk, so the user may detach to
+			// the menu while the tail of phase 1 (copy session, .claude) and the
+			// backgrounded post_creation hook continue.
+			if (onCoreDone) {
+				yield* Effect.sync(() => {
+					try {
+						onCoreDone();
+					} catch (error) {
+						logger.warn(
+							`onCoreDone callback threw: ${error instanceof Error ? error.message : String(error)}`,
+						);
+					}
+				});
+			}
+
 			// Copy session data if requested
 			if (copySessionData) {
 				yield* Effect.try({
@@ -1053,15 +1071,9 @@ export class WorktreeService {
 				);
 			}
 
-			// Execute post-creation hook if configured
-			const worktreeHooks = configReader.getWorktreeHooks();
-			logger.info('Worktree hook config after creation', {
-				postCreationEnabled: Boolean(worktreeHooks.post_creation?.enabled),
-				postCreationCommand: worktreeHooks.post_creation?.command,
-				resolvedPath,
-				branch,
-			});
-			let postCreationHookError: ProcessError | undefined;
+			// Phase 1 ends here. The post_creation hook (phase 2) is run separately
+			// via `runPostCreationHookEffect` so it can be backgrounded by the
+			// caller without blocking the UI.
 			const createdWorktree: Worktree = {
 				path: resolvedPath,
 				branch,
@@ -1069,31 +1081,51 @@ export class WorktreeService {
 				hasSession: false,
 			};
 
-			if (
-				!skipHooks &&
-				worktreeHooks.post_creation?.enabled &&
-				worktreeHooks.post_creation?.command
-			) {
-				const postCreationHookResult = yield* Effect.either(
-					executeWorktreePostCreationHook(
-						worktreeHooks.post_creation.command,
-						createdWorktree,
-						absoluteGitRoot,
-						baseBranch,
-					),
-				);
-				if (postCreationHookResult._tag === 'Left') {
-					postCreationHookError = postCreationHookResult.left;
-					logger.error(
-						`Failed to execute post-creation hook: ${postCreationHookError.message}`,
-					);
-				}
-			}
-
 			return {
 				worktree: createdWorktree,
-				postCreationHookError,
 			};
+		});
+	}
+
+	/**
+	 * Phase 2 of worktree creation: run the configured post_creation hook.
+	 *
+	 * Always called from background context (App fires-and-forgets via the
+	 * worktreeHookTracker). If skipHooks is true or no hook is configured,
+	 * resolves immediately as a no-op.
+	 *
+	 * @param worktree - The worktree returned from phase 1
+	 * @param baseBranch - The base branch passed to creation (forwarded to the hook)
+	 * @param skipHooks - When true, the hook is not executed
+	 */
+	runPostCreationHookEffect(
+		worktree: Worktree,
+		baseBranch: string,
+		skipHooks = false,
+	): Effect.Effect<void, ProcessError, never> {
+		// eslint-disable-next-line @typescript-eslint/no-this-alias
+		const self = this;
+		return Effect.gen(function* () {
+			if (skipHooks) {
+				return;
+			}
+			const worktreeHooks = configReader.getWorktreeHooks();
+			if (
+				!worktreeHooks.post_creation?.enabled ||
+				!worktreeHooks.post_creation?.command
+			) {
+				return;
+			}
+			logger.info('Running post_creation hook in background', {
+				worktreePath: worktree.path,
+				branch: worktree.branch,
+			});
+			yield* executeWorktreePostCreationHook(
+				worktreeHooks.post_creation.command,
+				worktree,
+				self.gitRootPath,
+				baseBranch,
+			);
 		});
 	}
 
@@ -1124,8 +1156,12 @@ export class WorktreeService {
 	 */
 	deleteWorktreeEffect(
 		worktreePath: string,
-		options?: {deleteBranch?: boolean; skipHooks?: boolean},
-	): Effect.Effect<void, GitError, never> {
+		options?: {
+			deleteBranch?: boolean;
+			skipHooks?: boolean;
+			onCoreDone?: () => void;
+		},
+	): Effect.Effect<DeleteWorktreeResult, GitError, never> {
 		// eslint-disable-next-line @typescript-eslint/no-this-alias
 		const self = this;
 
@@ -1223,6 +1259,21 @@ export class WorktreeService {
 				},
 			});
 
+			// Notify caller that the core git removal is complete; the branch
+			// delete and the backgrounded post_deletion hook may still run.
+			const onCoreDone = options?.onCoreDone;
+			if (onCoreDone) {
+				yield* Effect.sync(() => {
+					try {
+						onCoreDone();
+					} catch (error) {
+						logger.warn(
+							`onCoreDone callback threw: ${error instanceof Error ? error.message : String(error)}`,
+						);
+					}
+				});
+			}
+
 			// Delete the branch if requested (default to true for backward compatibility)
 			if (deleteBranch && worktree.branch) {
 				yield* Effect.catchAll(
@@ -1243,20 +1294,50 @@ export class WorktreeService {
 				);
 			}
 
-			// Execute post-deletion hook if configured (AFTER worktree removal and branch deletion)
-			if (
-				!skipHooks &&
-				worktreeHooksConfig.post_deletion?.enabled &&
-				worktreeHooksConfig.post_deletion?.command
-			) {
-				yield* executeWorktreePostDeletionHook(
-					worktreeHooksConfig.post_deletion.command,
-					worktreePath,
-					branchName,
-					self.gitRootPath,
-					deleteBranch,
-				);
+			// Phase 1 ends here. The post_deletion hook (phase 2) is run
+			// separately via `runPostDeletionHookEffect` so it can be backgrounded.
+			return {
+				worktreePath,
+				branch: branchName,
+				deleteBranch,
+			};
+		});
+	}
+
+	/**
+	 * Phase 2 of worktree deletion: run the configured post_deletion hook.
+	 *
+	 * Always called from background context. Resolves immediately as a no-op
+	 * when skipHooks is true or no hook is configured.
+	 */
+	runPostDeletionHookEffect(
+		result: DeleteWorktreeResult,
+		skipHooks = false,
+	): Effect.Effect<void, ProcessError, never> {
+		// eslint-disable-next-line @typescript-eslint/no-this-alias
+		const self = this;
+		return Effect.gen(function* () {
+			if (skipHooks) {
+				return;
 			}
+			const worktreeHooks = configReader.getWorktreeHooks();
+			if (
+				!worktreeHooks.post_deletion?.enabled ||
+				!worktreeHooks.post_deletion?.command
+			) {
+				return;
+			}
+			logger.info('Running post_deletion hook in background', {
+				worktreePath: result.worktreePath,
+				branch: result.branch,
+			});
+			yield* executeWorktreePostDeletionHook(
+				worktreeHooks.post_deletion.command,
+				result.worktreePath,
+				result.branch,
+				self.gitRootPath,
+				result.deleteBranch,
+			);
 		});
 	}
 

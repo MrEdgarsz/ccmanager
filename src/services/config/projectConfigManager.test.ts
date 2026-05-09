@@ -34,6 +34,7 @@ describe('ProjectConfigManager - git repository root', () => {
 			shortcuts: {
 				returnToMenu: {ctrl: true, key: 'r'},
 				cancel: {key: 'escape'},
+				detach: {ctrl: true, key: 'e'},
 			},
 		};
 
@@ -86,6 +87,7 @@ describe('ProjectConfigManager - git repository root', () => {
 		manager.setShortcuts({
 			returnToMenu: {ctrl: true, key: 'x'},
 			cancel: {key: 'q'},
+			detach: {ctrl: true, key: 'e'},
 		});
 
 		// Verify writeFileSync was called with git root path

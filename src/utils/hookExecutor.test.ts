@@ -713,12 +713,12 @@ describe('hookExecutor Integration Tests', () => {
 	});
 
 	describe('executeWorktreePostDeletionHook (real execution)', () => {
-		it('should not throw even when command fails', async () => {
-			// Arrange
+		it('propagates ProcessError when the command fails', async () => {
+			// Post-deletion hook failures must surface so the in-flight tracker
+			// can notify the user; previously the wrapper silently swallowed.
 			const tmpDir = await mkdtemp(join(tmpdir(), 'post-del-hook-test-'));
 
 			try {
-				// Act & Assert - should not throw even with failing command
 				await expect(
 					Effect.runPromise(
 						executeWorktreePostDeletionHook(
@@ -729,9 +729,8 @@ describe('hookExecutor Integration Tests', () => {
 							true,
 						),
 					),
-				).resolves.toBeUndefined();
+				).rejects.toThrow('Hook exited with code 1');
 			} finally {
-				// Cleanup
 				await rm(tmpDir, {recursive: true});
 			}
 		});

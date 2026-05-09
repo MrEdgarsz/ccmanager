@@ -6,6 +6,7 @@ describe('shortcutManager.matchesRawInput', () => {
 	const shortcuts = {
 		returnToMenu: {ctrl: true, key: 'e', alt: false, shift: false},
 		cancel: {ctrl: true, key: 'c', alt: false, shift: false},
+		detach: {ctrl: true, key: 'e', alt: false, shift: false},
 	};
 
 	beforeEach(() => {

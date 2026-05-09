@@ -32,6 +32,7 @@ describe('ConfigEditor (global scope) - selectPresetOnStart', () => {
 			shortcuts: {
 				returnToMenu: {ctrl: true, key: 'e'},
 				cancel: {key: 'escape'},
+				detach: {ctrl: true, key: 'e'},
 			},
 			commandPresets: {
 				presets: [
